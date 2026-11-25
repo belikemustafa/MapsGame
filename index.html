@@ -183,7 +183,7 @@
       height: 100%;
     }
 
-    /* CRITICAL: Isolate all Leaflet map containers so panes never bleed over UI */
+    /* Isolate all Leaflet map containers so panes never bleed over UI */
     #wrap-satellite,
     #sat-viewport,
     #guess-map,
@@ -192,6 +192,11 @@
       position: relative;
       isolation: isolate;
       z-index: 1;
+    }
+
+    /* Zero-API-key dark basemap filter (affects tiles only, not pins/lines) */
+    .dark-tiles .leaflet-tile-pane {
+      filter: invert(96%) hue-rotate(180deg) brightness(92%) contrast(92%) saturate(85%);
     }
 
     #wrap-satellite {
@@ -1311,12 +1316,13 @@
       <div class="setting-row">
         <div>
           <div class="setting-label">Guessing Map Style</div>
-          <div class="setting-sub">Base map used for placing pins</div>
+          <div class="setting-sub">Zero-API-key base maps for placing pins</div>
         </div>
         <select id="opt-map-style" class="select-input">
-          <option value="voyager">Carto Voyager</option>
-          <option value="dark">Carto Dark Matter</option>
-          <option value="positron">Carto Positron</option>
+          <option value="esri">Esri World Street</option>
+          <option value="dark">Dark Mode (OSM)</option>
+          <option value="google_road">Google Roadmap</option>
+          <option value="osm">OpenStreetMap</option>
         </select>
       </div>
 
@@ -1383,7 +1389,6 @@
       ];
 
       /* ================= CURATED VERIFIED COORDINATE DATABASE (125 LOCATIONS) ================= */
-      // Fields: [name, country, region, lat, lng, isLandmark]
       const RAW_LOCATIONS = [
         // --- INDIA (22) ---
         ['Taj Mahal, Agra', 'India', 'india', 27.1751, 78.0421, 1],
@@ -1544,20 +1549,28 @@
         }
       };
 
-      /* ================= DEFAULT SETTINGS & STATE ================= */
+      /* ================= DEFAULT SETTINGS & MIGRATION ================= */
+      const VALID_MAP_STYLES = ['esri', 'dark', 'google_road', 'osm'];
+
       const settings = Object.assign({
         satProvider: 'google',
-        mapStyle: 'voyager',
+        mapStyle: 'esri',
         units: 'km',
         timerSec: 0,
         nmpz: false,
         gmapsKey: ''
       }, storage.get('terrapin_settings_v2', {}));
 
+      // Migrate any previously saved Carto styles away from Carto automatically
+      if (!VALID_MAP_STYLES.includes(settings.mapStyle)) {
+        settings.mapStyle = 'esri';
+        storage.set('terrapin_settings_v2', settings);
+      }
+
       const personalBests = storage.get('terrapin_pb_v2', {});
 
       const state = {
-        mode: 'satellite',       // 'satellite' | 'kartaview' | 'streetview'
+        mode: 'satellite',
         activeRoundMode: 'satellite',
         region: 'world',
         seed: '',
@@ -1575,6 +1588,7 @@
         timerRemaining: 0,
         timerId: null,
         satTileErrorCount: 0,
+        baseTileErrorCount: 0,
         kvPhotos: [],
         kvIndex: 0,
         kvTransform: { x: 0, y: 0, scale: 1 },
@@ -1625,6 +1639,9 @@
         toast: $('toast'),
 
         guessPanel: $('guess-panel'),
+        guessMapEl: $('guess-map'),
+        resultMapEl: $('result-map'),
+        summaryMapEl: $('summary-map'),
         btnPinMap: $('btn-pin-map'),
         btnHideMap: $('btn-hide-map'),
         btnSubmitGuess: $('btn-submit-guess'),
@@ -1765,10 +1782,36 @@
         return 'Satellite';
       }
 
-      function getBaseMapTileUrl(style) {
-        if (style === 'dark') return 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png';
-        if (style === 'positron') return 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png';
-        return 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png';
+      /* ================= ZERO-API-KEY TILE LAYERS ================= */
+      function createBaseTileLayer(style) {
+        if (style === 'osm' || style === 'dark') {
+          return L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            maxZoom: 19,
+            attribution: '&copy; OpenStreetMap contributors'
+          });
+        }
+        if (style === 'google_road') {
+          const layer = L.tileLayer('https://mt{s}.google.com/vt/lyrs=m&hl=en&x={x}&y={y}&z={z}', {
+            subdomains: ['0', '1', '2', '3'],
+            maxZoom: 20,
+            attribution: 'Google Maps'
+          });
+          layer.on('tileerror', () => {
+            state.baseTileErrorCount++;
+            if (state.baseTileErrorCount === 6 && settings.mapStyle === 'google_road') {
+              showToast('Google Roadmap unavailable — switched to Esri World Street');
+              settings.mapStyle = 'esri';
+              storage.set('terrapin_settings_v2', settings);
+              applyBaseMapStyle('esri');
+            }
+          });
+          return layer;
+        }
+        // Default: Esri World Street Map (Zero API key, crisp global English labels)
+        return L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
+          maxZoom: 19,
+          attribution: 'Tiles &copy; Esri'
+        });
       }
 
       function createSatTileLayer(provider) {
@@ -1834,11 +1877,7 @@
           maxZoom: 18
         }).setView([20, 10], 2);
 
-        guessTileLayer = L.tileLayer(getBaseMapTileUrl(settings.mapStyle), {
-          subdomains: 'abcd',
-          maxZoom: 19
-        }).addTo(guessMap);
-
+        guessTileLayer = createBaseTileLayer(settings.mapStyle).addTo(guessMap);
         guessPinLayer = L.layerGroup().addTo(guessMap);
 
         guessMap.on('click', (e) => {
@@ -1859,11 +1898,7 @@
           worldCopyJump: true
         }).setView([20, 0], 2);
 
-        resultTileLayer = L.tileLayer(getBaseMapTileUrl(settings.mapStyle), {
-          subdomains: 'abcd',
-          maxZoom: 19
-        }).addTo(resultMap);
-
+        resultTileLayer = createBaseTileLayer(settings.mapStyle).addTo(resultMap);
         resultOverlayLayer = L.layerGroup().addTo(resultMap);
 
         // 4. Summary Map
@@ -1873,12 +1908,10 @@
           worldCopyJump: true
         }).setView([20, 0], 2);
 
-        summaryTileLayer = L.tileLayer(getBaseMapTileUrl(settings.mapStyle), {
-          subdomains: 'abcd',
-          maxZoom: 19
-        }).addTo(summaryMap);
-
+        summaryTileLayer = createBaseTileLayer(settings.mapStyle).addTo(summaryMap);
         summaryOverlayLayer = L.layerGroup().addTo(summaryMap);
+
+        syncDarkTileClass(settings.mapStyle);
 
         // ResizeObserver prevents gray tiles when panels animate or viewport changes
         if (typeof ResizeObserver !== 'undefined') {
@@ -1894,6 +1927,13 @@
         }
       }
 
+      function syncDarkTileClass(style) {
+        const isDark = style === 'dark';
+        [els.guessMapEl, els.resultMapEl, els.summaryMapEl].forEach((el) => {
+          if (el) el.classList.toggle('dark-tiles', isDark);
+        });
+      }
+
       function applySatelliteProvider(provider) {
         if (!satMap) return;
         if (satTileLayer) satMap.removeLayer(satTileLayer);
@@ -1901,7 +1941,8 @@
       }
 
       function applyBaseMapStyle(style) {
-        const url = getBaseMapTileUrl(style);
+        state.baseTileErrorCount = 0;
+        syncDarkTileClass(style);
         [
           [guessMap, 'guess'],
           [resultMap, 'result'],
@@ -1911,7 +1952,7 @@
           if (key === 'guess' && guessTileLayer) map.removeLayer(guessTileLayer);
           if (key === 'result' && resultTileLayer) map.removeLayer(resultTileLayer);
           if (key === 'summary' && summaryTileLayer) map.removeLayer(summaryTileLayer);
-          const layer = L.tileLayer(url, { subdomains: 'abcd', maxZoom: 19 }).addTo(map);
+          const layer = createBaseTileLayer(style).addTo(map);
           if (key === 'guess') guessTileLayer = layer;
           if (key === 'result') resultTileLayer = layer;
           if (key === 'summary') summaryTileLayer = layer;
@@ -1967,22 +2008,18 @@
 
         const loc = state.roundLocations[index];
 
-        // Update HUD
         els.hudRound.textContent = `${index + 1} / ${state.roundsTotal}`;
         els.hudScore.textContent = state.totalScore.toLocaleString();
         els.badgeRegion.textContent = getRegionMeta(state.region).label;
 
-        // Reset guess map
         guessPinLayer.clearLayers();
         els.btnSubmitGuess.disabled = true;
         els.btnSubmitGuess.textContent = 'Click Map to Place Pin';
         resetGuessMapView();
 
-        // On desktop show guess map by default; on mobile keep closed until tapped
         const isMobile = window.innerWidth <= 720;
         setGuessMapOpen(!isMobile);
 
-        // Load imagery according to selected mode
         if (state.mode === 'kartaview') {
           await loadKartaViewRound(loc);
         } else if (state.mode === 'streetview') {
@@ -1991,7 +2028,6 @@
           loadSatelliteRound(loc);
         }
 
-        // Start timer if configured
         startRoundTimer();
       }
 
@@ -2026,7 +2062,7 @@
       }
 
       function configureSatelliteConstraints(loc, minAllowedZoom) {
-        const latSpan = 0.015; // ~1.6 km anti-cheat pan radius
+        const latSpan = 0.015;
         const cosLat = Math.max(0.2, Math.cos((loc.lat * Math.PI) / 180));
         const lngSpan = latSpan / cosLat;
 
@@ -2374,7 +2410,6 @@
 
         els.hudScore.textContent = state.totalScore.toLocaleString();
 
-        // Populate Result Screen
         els.resLocName.textContent = actual.name;
         els.resLocMeta.textContent = `${actual.country} • ${actual.lat.toFixed(4)}, ${actual.lng.toFixed(4)}`;
         els.resPoints.textContent = `+${points.toLocaleString()} pts`;
@@ -2388,7 +2423,6 @@
           els.resBarFill.style.width = `${Math.round((points / 5000) * 100)}%`;
         });
 
-        // Render Result Map
         resultOverlayLayer.clearLayers();
         const actualMarker = L.marker([actual.lat, actual.lng], {
           icon: makeMarkerIcon('#e5b84b', '★')
@@ -2604,7 +2638,6 @@
 
       /* ================= EVENT WIRING ================= */
       function bindEvents() {
-        // Start Screen
         els.startModeGrid.querySelectorAll('.choice-card').forEach((card) => {
           card.addEventListener('click', () => {
             state.mode = card.dataset.mode;
@@ -2615,7 +2648,6 @@
         els.btnStartGame.addEventListener('click', () => startGame(state.seed || randomSeed()));
         els.btnStartOptions.addEventListener('click', openOptionsModal);
 
-        // Top HUD
         els.btnMenu.addEventListener('click', () => {
           syncMenuSelections();
           els.modalOptions.classList.add('hidden');
@@ -2632,7 +2664,6 @@
           setGuessMapOpen(!state.mapOpen);
         });
 
-        // Guess Panel Desktop Hover Expand + Pin + Hide
         els.guessPanel.addEventListener('mouseenter', () => {
           if (window.innerWidth > 720 && !state.mapPinned) {
             els.guessPanel.classList.add('expanded');
@@ -2657,7 +2688,6 @@
         els.btnHideMap.addEventListener('click', () => setGuessMapOpen(false));
         els.btnSubmitGuess.addEventListener('click', () => submitGuess(false));
 
-        // Stage Controls
         els.btnZoomClue.addEventListener('click', useZoomClue);
 
         els.btnNextRoad.addEventListener('click', () => {
@@ -2679,7 +2709,6 @@
           }
         });
 
-        // Result & Summary Buttons
         els.btnNextRound.addEventListener('click', () => {
           els.screenResult.classList.add('hidden');
           if (state.roundIndex + 1 < state.roundsTotal) {
@@ -2700,7 +2729,6 @@
           syncStartSelections();
         });
 
-        // In-Game Quick Menu
         els.menuModeGrid.querySelectorAll('.region-chip').forEach((btn) => {
           btn.addEventListener('click', () => {
             state.mode = btn.dataset.mode;
@@ -2730,7 +2758,6 @@
           syncStartSelections();
         });
 
-        // Options Modal
         els.optNmpz.addEventListener('click', () => {
           const next = !els.optNmpz.classList.contains('on');
           els.optNmpz.classList.toggle('on', next);
@@ -2765,7 +2792,6 @@
           showToast('Options saved');
         });
 
-        // Modal Close Buttons & Backdrop Click
         document.querySelectorAll('[data-close]').forEach((btn) => {
           btn.addEventListener('click', () => $(btn.dataset.close).classList.add('hidden'));
         });
@@ -2776,7 +2802,6 @@
           });
         });
 
-        // Keyboard Shortcuts (guarded against input focus)
         window.addEventListener('keydown', (e) => {
           const tag = (document.activeElement && document.activeElement.tagName) || '';
           if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tag)) return;
