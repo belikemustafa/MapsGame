@@ -1,0 +1,2823 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>TerraPin — Global Geography Guesser</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <style>
+    :root {
+      --bg-0: #0a0c10;
+      --bg-1: #11151d;
+      --bg-2: #181e29;
+      --bg-3: #222b3a;
+      --border: rgba(255, 255, 255, 0.1);
+      --border-strong: rgba(255, 255, 255, 0.18);
+      --text-0: #f3f5f8;
+      --text-1: #a4b0c2;
+      --text-2: #6c788c;
+      --accent: #10b981;
+      --accent-hover: #059669;
+      --accent-soft: rgba(16, 185, 129, 0.14);
+      --gold: #e5b84b;
+      --danger: #ef4444;
+      --hud-h: 56px;
+      --radius: 12px;
+      --shadow: 0 12px 36px rgba(0, 0, 0, 0.55);
+      --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: var(--bg-0);
+      color: var(--text-0);
+      font-family: var(--font);
+      overflow: hidden;
+      user-select: none;
+    }
+
+    button, input, select {
+      font-family: inherit;
+      color: inherit;
+    }
+
+    button {
+      cursor: pointer;
+      border: none;
+      background: none;
+    }
+
+    .hidden {
+      display: none !important;
+    }
+
+    /* ================= PERSISTENT TOP HUD ================= */
+    #top-hud {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: var(--hud-h);
+      z-index: 2000;
+      background: rgba(10, 12, 16, 0.92);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 12px;
+      gap: 8px;
+    }
+
+    .hud-left, .hud-center, .hud-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-weight: 700;
+      font-size: 15px;
+      letter-spacing: 0.4px;
+      color: var(--text-0);
+      padding-right: 4px;
+    }
+
+    .brand-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 10px var(--accent);
+      flex-shrink: 0;
+    }
+
+    .hud-btn {
+      height: 36px;
+      padding: 0 12px;
+      border-radius: 8px;
+      background: var(--bg-2);
+      border: 1px solid var(--border);
+      color: var(--text-0);
+      font-size: 13px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: background 0.15s, border-color 0.15s, transform 0.1s;
+      white-space: nowrap;
+    }
+
+    .hud-btn:hover {
+      background: var(--bg-3);
+      border-color: var(--border-strong);
+    }
+
+    .hud-btn:active {
+      transform: scale(0.97);
+    }
+
+    .hud-btn.active {
+      background: var(--accent-soft);
+      border-color: var(--accent);
+      color: #6ee7b7;
+    }
+
+    .hud-stat {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 2px 10px;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid var(--border);
+      min-width: 66px;
+    }
+
+    .hud-stat-label {
+      font-size: 9px;
+      text-transform: uppercase;
+      letter-spacing: 0.8px;
+      color: var(--text-2);
+      line-height: 1.1;
+    }
+
+    .hud-stat-val {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--text-0);
+      font-variant-numeric: tabular-nums;
+      line-height: 1.25;
+    }
+
+    .hud-stat-val.gold { color: var(--gold); }
+    .hud-stat-val.warn { color: var(--danger); }
+
+    /* ================= MAIN STAGE ================= */
+    #stage {
+      position: fixed;
+      top: var(--hud-h);
+      left: 0;
+      right: 0;
+      bottom: 0;
+      background: var(--bg-0);
+      z-index: 1;
+    }
+
+    .view-layer {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+
+    /* CRITICAL: Isolate all Leaflet map containers so panes never bleed over UI */
+    #wrap-satellite,
+    #sat-viewport,
+    #guess-map,
+    #result-map,
+    #summary-map {
+      position: relative;
+      isolation: isolate;
+      z-index: 1;
+    }
+
+    #wrap-satellite {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+
+    #sat-viewport {
+      width: 100%;
+      height: 100%;
+      background: #0b0f14;
+    }
+
+    /* Center Reticle for Satellite Mode */
+    .reticle {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      width: 28px;
+      height: 28px;
+      pointer-events: none;
+      z-index: 10;
+    }
+
+    .reticle::before,
+    .reticle::after {
+      content: "";
+      position: absolute;
+      background: rgba(255, 255, 255, 0.88);
+      box-shadow: 0 0 4px rgba(0, 0, 0, 0.9);
+    }
+
+    .reticle::before {
+      width: 2px;
+      height: 28px;
+      left: 13px;
+      top: 0;
+    }
+
+    .reticle::after {
+      height: 2px;
+      width: 28px;
+      top: 13px;
+      left: 0;
+    }
+
+    .reticle-ring {
+      position: absolute;
+      inset: 5px;
+      border-radius: 50%;
+      border: 1.5px solid var(--accent);
+      box-shadow: 0 0 6px rgba(0, 0, 0, 0.85);
+    }
+
+    /* ================= KARTAVIEW STREET LAYER ================= */
+    #wrap-kartaview {
+      background: #07090c;
+      overflow: hidden;
+      touch-action: none;
+      cursor: grab;
+    }
+
+    #wrap-kartaview.dragging {
+      cursor: grabbing;
+    }
+
+    #kv-img {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      max-width: none;
+      transform-origin: center center;
+      will-change: transform;
+      user-select: none;
+      -webkit-user-drag: none;
+    }
+
+    .kv-compass {
+      position: absolute;
+      top: 14px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 20;
+      background: rgba(10, 12, 16, 0.82);
+      border: 1px solid var(--border);
+      padding: 5px 12px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-0);
+      backdrop-filter: blur(8px);
+      pointer-events: none;
+    }
+
+    /* ================= GOOGLE STREET VIEW LAYER ================= */
+    #wrap-streetview {
+      background: #07090c;
+    }
+
+    #gsv-pano {
+      width: 100%;
+      height: 100%;
+    }
+
+    /* ================= FLOATING STAGE CONTROLS ================= */
+    #stage-controls {
+      position: absolute;
+      left: 14px;
+      bottom: 16px;
+      z-index: 40;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      pointer-events: auto;
+    }
+
+    .ctrl-pill {
+      height: 38px;
+      padding: 0 13px;
+      border-radius: 10px;
+      background: rgba(14, 18, 25, 0.88);
+      backdrop-filter: blur(10px);
+      border: 1px solid var(--border-strong);
+      color: var(--text-0);
+      font-size: 13px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+      transition: background 0.15s, border-color 0.15s, opacity 0.15s;
+    }
+
+    .ctrl-pill:hover:not(:disabled) {
+      background: var(--bg-3);
+      border-color: var(--accent);
+    }
+
+    .ctrl-pill:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .ctrl-badge {
+      background: var(--accent-soft);
+      color: #6ee7b7;
+      padding: 1px 6px;
+      border-radius: 999px;
+      font-size: 11px;
+    }
+
+    #mode-badge {
+      position: absolute;
+      top: 12px;
+      left: 14px;
+      z-index: 40;
+      background: rgba(14, 18, 25, 0.85);
+      backdrop-filter: blur(8px);
+      border: 1px solid var(--border);
+      padding: 6px 11px;
+      border-radius: 8px;
+      font-size: 12px;
+      color: var(--text-1);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      pointer-events: none;
+    }
+
+    #mode-badge strong {
+      color: var(--text-0);
+      font-weight: 600;
+    }
+
+    /* ================= GUESS MAP DRAWER ================= */
+    #guess-panel {
+      position: fixed;
+      right: 16px;
+      bottom: 16px;
+      width: 340px;
+      height: 265px;
+      max-height: calc(100vh - 80px);
+      max-width: calc(100vw - 32px);
+      z-index: 2500;
+      background: var(--bg-1);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      transition: width 0.22s ease, height 0.22s ease, transform 0.22s ease, opacity 0.2s ease;
+    }
+
+    #guess-panel.expanded,
+    #guess-panel.pinned {
+      width: 520px;
+      height: 410px;
+    }
+
+    #guess-panel.collapsed {
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(18px) scale(0.96);
+    }
+
+    .guess-header {
+      height: 36px;
+      padding: 0 10px;
+      background: var(--bg-2);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+    }
+
+    .guess-drag-handle {
+      display: none;
+      width: 38px;
+      height: 4px;
+      border-radius: 99px;
+      background: rgba(255, 255, 255, 0.25);
+      margin: 0 auto;
+    }
+
+    .guess-title {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-1);
+      letter-spacing: 0.3px;
+    }
+
+    .guess-header-actions {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .icon-mini-btn {
+      height: 26px;
+      padding: 0 8px;
+      border-radius: 6px;
+      background: rgba(255, 255, 255, 0.05);
+      color: var(--text-1);
+      font-size: 11px;
+      font-weight: 600;
+    }
+
+    .icon-mini-btn:hover {
+      background: rgba(255, 255, 255, 0.12);
+      color: var(--text-0);
+    }
+
+    .icon-mini-btn.active {
+      background: var(--accent-soft);
+      color: #6ee7b7;
+    }
+
+    #guess-map-wrap {
+      flex: 1;
+      min-height: 0;
+      position: relative;
+    }
+
+    #guess-map {
+      width: 100%;
+      height: 100%;
+      background: #141923;
+      cursor: crosshair;
+    }
+
+    .guess-footer {
+      padding: 8px 10px;
+      background: var(--bg-2);
+      border-top: 1px solid var(--border);
+      display: flex;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    #btn-submit-guess {
+      flex: 1;
+      height: 40px;
+      border-radius: 8px;
+      background: var(--accent);
+      color: #04150e;
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: 0.3px;
+      transition: background 0.15s, opacity 0.15s;
+    }
+
+    #btn-submit-guess:hover:not(:disabled) {
+      background: var(--accent-hover);
+      color: #ffffff;
+    }
+
+    #btn-submit-guess:disabled {
+      background: var(--bg-3);
+      color: var(--text-2);
+      cursor: not-allowed;
+    }
+
+    /* ================= OVERLAYS & MODALS (Z-INDEX 3000+) ================= */
+    .overlay-screen {
+      position: fixed;
+      inset: 0;
+      top: var(--hud-h);
+      z-index: 3000;
+      background: rgba(10, 12, 16, 0.94);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      overflow-y: auto;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 18px;
+    }
+
+    #screen-start {
+      top: 0;
+      z-index: 3200;
+      background: radial-gradient(circle at 20% 15%, rgba(16, 185, 129, 0.12), transparent 45%),
+                  radial-gradient(circle at 80% 85%, rgba(229, 184, 75, 0.08), transparent 45%),
+                  var(--bg-0);
+    }
+
+    .card {
+      width: 100%;
+      max-width: 680px;
+      background: var(--bg-1);
+      border: 1px solid var(--border-strong);
+      border-radius: 16px;
+      padding: 24px;
+      box-shadow: var(--shadow);
+    }
+
+    .start-header {
+      text-align: center;
+      margin-bottom: 22px;
+    }
+
+    .start-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      border: 1px solid rgba(16, 185, 129, 0.35);
+      color: #6ee7b7;
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.8px;
+      margin-bottom: 10px;
+    }
+
+    .start-title {
+      font-size: 34px;
+      font-weight: 800;
+      letter-spacing: -0.6px;
+      margin-bottom: 6px;
+    }
+
+    .start-sub {
+      color: var(--text-1);
+      font-size: 14px;
+      line-height: 1.5;
+    }
+
+    .section-label {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.9px;
+      color: var(--text-2);
+      font-weight: 700;
+      margin: 16px 0 8px;
+    }
+
+    .pill-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+      gap: 8px;
+    }
+
+    .choice-card {
+      padding: 11px 12px;
+      border-radius: 10px;
+      background: var(--bg-2);
+      border: 1px solid var(--border);
+      text-align: left;
+      transition: border-color 0.15s, background 0.15s;
+    }
+
+    .choice-card:hover {
+      border-color: var(--border-strong);
+      background: var(--bg-3);
+    }
+
+    .choice-card.selected {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+    }
+
+    .choice-title {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--text-0);
+      margin-bottom: 2px;
+    }
+
+    .choice-desc {
+      font-size: 11px;
+      color: var(--text-1);
+    }
+
+    .region-grid {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+    }
+
+    .region-chip {
+      padding: 8px 12px;
+      border-radius: 999px;
+      background: var(--bg-2);
+      border: 1px solid var(--border);
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-1);
+      transition: all 0.15s;
+    }
+
+    .region-chip:hover {
+      color: var(--text-0);
+      border-color: var(--border-strong);
+    }
+
+    .region-chip.selected {
+      background: var(--accent-soft);
+      border-color: var(--accent);
+      color: #6ee7b7;
+    }
+
+    .start-actions {
+      margin-top: 22px;
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .btn-primary {
+      flex: 1;
+      min-width: 180px;
+      height: 46px;
+      border-radius: 10px;
+      background: var(--accent);
+      color: #03150d;
+      font-size: 15px;
+      font-weight: 700;
+      transition: background 0.15s, transform 0.1s;
+    }
+
+    .btn-primary:hover {
+      background: var(--accent-hover);
+      color: #ffffff;
+    }
+
+    .btn-secondary {
+      height: 46px;
+      padding: 0 16px;
+      border-radius: 10px;
+      background: var(--bg-2);
+      border: 1px solid var(--border-strong);
+      color: var(--text-0);
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    .btn-secondary:hover {
+      background: var(--bg-3);
+    }
+
+    .pb-strip {
+      margin-top: 14px;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12px;
+      color: var(--text-1);
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .pb-strip strong {
+      color: var(--gold);
+    }
+
+    /* ================= RESULT & SUMMARY SCREENS ================= */
+    .result-layout {
+      width: 100%;
+      max-width: 860px;
+      background: var(--bg-1);
+      border: 1px solid var(--border-strong);
+      border-radius: 16px;
+      overflow: hidden;
+      box-shadow: var(--shadow);
+      display: flex;
+      flex-direction: column;
+    }
+
+    #result-map, #summary-map {
+      width: 100%;
+      height: 340px;
+      background: #141923;
+    }
+
+    .result-body {
+      padding: 18px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .result-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .loc-name {
+      font-size: 20px;
+      font-weight: 800;
+      color: var(--text-0);
+    }
+
+    .loc-meta {
+      font-size: 13px;
+      color: var(--text-1);
+      margin-top: 2px;
+    }
+
+    .score-pill {
+      text-align: right;
+    }
+
+    .score-big {
+      font-size: 26px;
+      font-weight: 800;
+      color: var(--accent);
+      font-variant-numeric: tabular-nums;
+      line-height: 1.1;
+    }
+
+    .score-dist {
+      font-size: 13px;
+      color: var(--text-1);
+    }
+
+    .score-bar-track {
+      width: 100%;
+      height: 8px;
+      border-radius: 99px;
+      background: var(--bg-3);
+      overflow: hidden;
+    }
+
+    .score-bar-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, var(--accent), var(--gold));
+      transition: width 0.55s cubic-bezier(0.2, 0.8, 0.2, 1);
+    }
+
+    .summary-list {
+      display: grid;
+      gap: 6px;
+      max-height: 210px;
+      overflow-y: auto;
+    }
+
+    .summary-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 9px 12px;
+      background: var(--bg-2);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      font-size: 13px;
+      gap: 10px;
+    }
+
+    .summary-row-right {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-shrink: 0;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .summary-pts {
+      font-weight: 700;
+      color: var(--accent);
+    }
+
+    /* ================= MODAL DIALOGS (MENU & OPTIONS) ================= */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 3500;
+      background: rgba(0, 0, 0, 0.72);
+      backdrop-filter: blur(8px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+
+    .modal-box {
+      width: 100%;
+      max-width: 480px;
+      max-height: calc(100vh - 32px);
+      overflow-y: auto;
+      background: var(--bg-1);
+      border: 1px solid var(--border-strong);
+      border-radius: 14px;
+      padding: 20px;
+      box-shadow: var(--shadow);
+    }
+
+    .modal-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 16px;
+    }
+
+    .modal-head h3 {
+      font-size: 17px;
+      font-weight: 700;
+    }
+
+    .close-btn {
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+      background: var(--bg-2);
+      border: 1px solid var(--border);
+      color: var(--text-1);
+      font-size: 16px;
+    }
+
+    .close-btn:hover {
+      background: var(--bg-3);
+      color: var(--text-0);
+    }
+
+    .setting-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding: 11px 0;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .setting-row:last-of-type {
+      border-bottom: none;
+    }
+
+    .setting-label {
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    .setting-sub {
+      font-size: 11px;
+      color: var(--text-2);
+      margin-top: 2px;
+    }
+
+    .select-input, .text-input {
+      background: var(--bg-2);
+      border: 1px solid var(--border-strong);
+      border-radius: 8px;
+      padding: 7px 10px;
+      font-size: 13px;
+      color: var(--text-0);
+      outline: none;
+    }
+
+    .text-input {
+      width: 100%;
+      margin-top: 8px;
+    }
+
+    .select-input:focus, .text-input:focus {
+      border-color: var(--accent);
+    }
+
+    .toggle-switch {
+      width: 44px;
+      height: 24px;
+      border-radius: 99px;
+      background: var(--bg-3);
+      border: 1px solid var(--border-strong);
+      position: relative;
+      flex-shrink: 0;
+      transition: background 0.15s;
+    }
+
+    .toggle-switch::after {
+      content: "";
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: var(--text-1);
+      transition: transform 0.15s, background 0.15s;
+    }
+
+    .toggle-switch.on {
+      background: var(--accent-soft);
+      border-color: var(--accent);
+    }
+
+    .toggle-switch.on::after {
+      transform: translateX(20px);
+      background: var(--accent);
+    }
+
+    .menu-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .menu-action-btn {
+      width: 100%;
+      padding: 12px 14px;
+      border-radius: 10px;
+      background: var(--bg-2);
+      border: 1px solid var(--border);
+      text-align: left;
+      font-size: 13px;
+      font-weight: 600;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .menu-action-btn:hover {
+      background: var(--bg-3);
+      border-color: var(--border-strong);
+    }
+
+    .menu-action-btn.danger {
+      color: #fca5a5;
+      border-color: rgba(239, 68, 68, 0.3);
+    }
+
+    /* ================= LOADING & TOAST ================= */
+    #loading-banner {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      z-index: 60;
+      background: rgba(14, 18, 25, 0.92);
+      border: 1px solid var(--border-strong);
+      padding: 14px 20px;
+      border-radius: 12px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 13px;
+      font-weight: 600;
+      box-shadow: var(--shadow);
+    }
+
+    .spinner {
+      width: 16px;
+      height: 16px;
+      border: 2px solid rgba(255, 255, 255, 0.2);
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      animation: spin 0.7s linear infinite;
+    }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+
+    #toast {
+      position: fixed;
+      top: calc(var(--hud-h) + 12px);
+      left: 50%;
+      transform: translateX(-50%) translateY(-10px);
+      z-index: 4000;
+      background: var(--bg-2);
+      border: 1px solid var(--border-strong);
+      color: var(--text-0);
+      padding: 9px 16px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s, transform 0.2s;
+      box-shadow: var(--shadow);
+      max-width: calc(100vw - 24px);
+      text-align: center;
+    }
+
+    #toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    /* ================= MOBILE RESPONSIVE ================= */
+    @media (max-width: 720px) {
+      .brand-text { display: none; }
+      .hud-btn { padding: 0 9px; font-size: 12px; }
+      .hud-stat { min-width: 54px; padding: 2px 7px; }
+      .hud-stat-val { font-size: 13px; }
+
+      #guess-panel {
+        left: 0;
+        right: 0;
+        bottom: 0;
+        width: 100% !important;
+        max-width: 100%;
+        height: 66dvh !important;
+        max-height: calc(100dvh - 64px);
+        border-radius: 16px 16px 0 0;
+        border-left: none;
+        border-right: none;
+        border-bottom: none;
+      }
+
+      #guess-panel.collapsed {
+        transform: translateY(105%);
+      }
+
+      .guess-drag-handle {
+        display: block;
+      }
+
+      #btn-pin-map {
+        display: none;
+      }
+
+      #result-map, #summary-map {
+        height: 240px;
+      }
+
+      .card {
+        padding: 18px;
+      }
+
+      .start-title {
+        font-size: 28px;
+      }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- ================= PERSISTENT TOP HUD ================= -->
+  <header id="top-hud">
+    <div class="hud-left">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <span class="brand-text">TerraPin</span>
+      </div>
+      <button id="btn-menu" class="hud-btn" title="In-Game Menu">☰ Menu</button>
+    </div>
+
+    <div class="hud-center">
+      <div class="hud-stat">
+        <span class="hud-stat-label">Round</span>
+        <span id="hud-round" class="hud-stat-val">1 / 5</span>
+      </div>
+      <div class="hud-stat">
+        <span class="hud-stat-label">Score</span>
+        <span id="hud-score" class="hud-stat-val gold">0</span>
+      </div>
+      <div id="hud-timer-box" class="hud-stat hidden">
+        <span class="hud-stat-label">Time</span>
+        <span id="hud-timer" class="hud-stat-val">--</span>
+      </div>
+    </div>
+
+    <div class="hud-right">
+      <button id="btn-toggle-map" class="hud-btn active" title="Toggle Guess Map (M)">Map</button>
+      <button id="btn-options" class="hud-btn" title="Options & Settings">Options</button>
+    </div>
+  </header>
+
+  <!-- ================= MAIN VIEWPORT STAGE ================= -->
+  <main id="stage">
+    <!-- Satellite View -->
+    <div id="wrap-satellite" class="view-layer">
+      <div id="sat-viewport"></div>
+      <div class="reticle"><div class="reticle-ring"></div></div>
+    </div>
+
+    <!-- KartaView Street-Level View -->
+    <div id="wrap-kartaview" class="view-layer hidden">
+      <img id="kv-img" alt="Street level view" />
+      <div id="kv-compass" class="kv-compass">Heading: --</div>
+    </div>
+
+    <!-- Google Street View 360 -->
+    <div id="wrap-streetview" class="view-layer hidden">
+      <div id="gsv-pano"></div>
+    </div>
+
+    <!-- Stage Mode Badge -->
+    <div id="mode-badge">
+      <strong id="badge-mode-text">Satellite</strong>
+      <span>•</span>
+      <span id="badge-region-text">World</span>
+    </div>
+
+    <!-- Floating Gameplay Controls -->
+    <div id="stage-controls">
+      <button id="btn-zoom-clue" class="ctrl-pill" title="Zoom out for wider context (Z)">
+        Zoom Out Clue <span id="clue-count" class="ctrl-badge">2 left</span>
+      </button>
+      <button id="btn-next-road" class="ctrl-pill hidden" title="Cycle nearby KartaView road image">
+        Next Road View
+      </button>
+      <button id="btn-recenter" class="ctrl-pill" title="Recenter view (R)">
+        Recenter
+      </button>
+    </div>
+
+    <!-- Loading Indicator -->
+    <div id="loading-banner" class="hidden">
+      <div class="spinner"></div>
+      <span id="loading-text">Loading location...</span>
+    </div>
+  </main>
+
+  <!-- ================= FLOATING GUESSING MAP DRAWER ================= -->
+  <aside id="guess-panel" class="collapsed">
+    <div class="guess-header">
+      <span class="guess-title">Drop Pin to Guess</span>
+      <div class="guess-drag-handle"></div>
+      <div class="guess-header-actions">
+        <button id="btn-pin-map" class="icon-mini-btn" title="Keep map expanded">Pin</button>
+        <button id="btn-hide-map" class="icon-mini-btn" title="Hide map (M)">Hide ✕</button>
+      </div>
+    </div>
+    <div id="guess-map-wrap">
+      <div id="guess-map"></div>
+    </div>
+    <div class="guess-footer">
+      <button id="btn-submit-guess" disabled>Click Map to Place Pin</button>
+    </div>
+  </aside>
+
+  <!-- ================= START / TITLE SCREEN ================= -->
+  <section id="screen-start" class="overlay-screen">
+    <div class="card">
+      <div class="start-header">
+        <div class="start-badge">Zero-API-Key Geography Challenge</div>
+        <h1 class="start-title">TerraPin</h1>
+        <p class="start-sub">Identify 5 real global locations from high-resolution satellite imagery or street-level road captures. Pinpoint your guess to score up to 25,000 points.</p>
+      </div>
+
+      <div class="section-label">1. Imagery Mode</div>
+      <div class="pill-grid" id="start-mode-grid">
+        <button class="choice-card selected" data-mode="satellite">
+          <div class="choice-title">Satellite View</div>
+          <div class="choice-desc">Unlabeled orbital imagery. Zero API key.</div>
+        </button>
+        <button class="choice-card" data-mode="kartaview">
+          <div class="choice-title">Street Level</div>
+          <div class="choice-desc">KartaView dashcam photos + Satellite fallback.</div>
+        </button>
+        <button class="choice-card" data-mode="streetview">
+          <div class="choice-title">Street View 360°</div>
+          <div class="choice-desc">Optional BYO Google Maps key in Options.</div>
+        </button>
+      </div>
+
+      <div class="section-label">2. Region Pack</div>
+      <div class="region-grid" id="start-region-grid"></div>
+
+      <div class="start-actions">
+        <button id="btn-start-game" class="btn-primary">Start Expedition</button>
+        <button id="btn-start-options" class="btn-secondary">Options</button>
+      </div>
+
+      <div class="pb-strip">
+        <span>Personal Best (<span id="pb-region-label">World</span>): <strong id="pb-score-val">0</strong> / 25,000</span>
+        <span id="seed-indicator">Seed: Random</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= ROUND RESULT SCREEN ================= -->
+  <section id="screen-result" class="overlay-screen hidden">
+    <div class="result-layout">
+      <div id="result-map"></div>
+      <div class="result-body">
+        <div class="result-top">
+          <div>
+            <div id="res-loc-name" class="loc-name">Location Name</div>
+            <div id="res-loc-meta" class="loc-meta">Country • Region</div>
+          </div>
+          <div class="score-pill">
+            <div id="res-points" class="score-big">+0 pts</div>
+            <div id="res-distance" class="score-dist">0 km away</div>
+          </div>
+        </div>
+        <div class="score-bar-track">
+          <div id="res-bar-fill" class="score-bar-fill"></div>
+        </div>
+        <div class="start-actions" style="margin-top: 4px;">
+          <button id="btn-next-round" class="btn-primary">Next Round →</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= FINAL SUMMARY SCREEN ================= -->
+  <section id="screen-summary" class="overlay-screen hidden">
+    <div class="result-layout">
+      <div id="summary-map"></div>
+      <div class="result-body">
+        <div class="result-top">
+          <div>
+            <div class="loc-name">Expedition Complete</div>
+            <div id="sum-subtitle" class="loc-meta">World • Satellite • Seed #----</div>
+          </div>
+          <div class="score-pill">
+            <div id="sum-total-score" class="score-big">0 / 25,000</div>
+            <div id="sum-pb-note" class="score-dist">Best: 0</div>
+          </div>
+        </div>
+        <div id="summary-list" class="summary-list"></div>
+        <div class="start-actions" style="margin-top: 4px;">
+          <button id="btn-play-again" class="btn-primary">Play New Seed</button>
+          <button id="btn-copy-challenge" class="btn-secondary">Copy Challenge Link</button>
+          <button id="btn-summary-home" class="btn-secondary">Title Screen</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= IN-GAME QUICK MENU MODAL ================= -->
+  <div id="modal-menu" class="modal-backdrop hidden">
+    <div class="modal-box">
+      <div class="modal-head">
+        <h3>Expedition Menu</h3>
+        <button class="close-btn" data-close="modal-menu">✕</button>
+      </div>
+      <div class="section-label" style="margin-top:0;">Switch Mode</div>
+      <div class="region-grid" id="menu-mode-grid" style="margin-bottom:14px;">
+        <button class="region-chip" data-mode="satellite">Satellite</button>
+        <button class="region-chip" data-mode="kartaview">Street Level</button>
+        <button class="region-chip" data-mode="streetview">Street View 360°</button>
+      </div>
+      <div class="section-label">Switch Region</div>
+      <div class="region-grid" id="menu-region-grid" style="margin-bottom:16px;"></div>
+      <div class="menu-stack">
+        <button id="btn-menu-restart" class="menu-action-btn">
+          <span>Restart with New Seed</span><span>↻</span>
+        </button>
+        <button id="btn-menu-share" class="menu-action-btn">
+          <span>Copy Shareable Challenge Link</span><span>🔗</span>
+        </button>
+        <button id="btn-menu-options" class="menu-action-btn">
+          <span>Open Options & API Settings</span><span>⚙</span>
+        </button>
+        <button id="btn-menu-home" class="menu-action-btn danger">
+          <span>Return to Title Screen</span><span>⌂</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= OPTIONS & SETTINGS MODAL ================= -->
+  <div id="modal-options" class="modal-backdrop hidden">
+    <div class="modal-box">
+      <div class="modal-head">
+        <h3>Options & Preferences</h3>
+        <button class="close-btn" data-close="modal-options">✕</button>
+      </div>
+
+      <div class="setting-row">
+        <div>
+          <div class="setting-label">Satellite Provider</div>
+          <div class="setting-sub">Auto-falls back to Esri if Google tiles fail</div>
+        </div>
+        <select id="opt-sat-provider" class="select-input">
+          <option value="google">Google Satellite</option>
+          <option value="esri">Esri World Imagery</option>
+        </select>
+      </div>
+
+      <div class="setting-row">
+        <div>
+          <div class="setting-label">Guessing Map Style</div>
+          <div class="setting-sub">Base map used for placing pins</div>
+        </div>
+        <select id="opt-map-style" class="select-input">
+          <option value="voyager">Carto Voyager</option>
+          <option value="dark">Carto Dark Matter</option>
+          <option value="positron">Carto Positron</option>
+        </select>
+      </div>
+
+      <div class="setting-row">
+        <div>
+          <div class="setting-label">Distance Units</div>
+          <div class="setting-sub">Kilometers or miles</div>
+        </div>
+        <select id="opt-units" class="select-input">
+          <option value="km">Kilometers (km)</option>
+          <option value="mi">Miles (mi)</option>
+        </select>
+      </div>
+
+      <div class="setting-row">
+        <div>
+          <div class="setting-label">Round Timer</div>
+          <div class="setting-sub">Auto-submits when time expires</div>
+        </div>
+        <select id="opt-timer" class="select-input">
+          <option value="0">Unlimited</option>
+          <option value="60">60 Seconds</option>
+          <option value="120">120 Seconds</option>
+        </select>
+      </div>
+
+      <div class="setting-row">
+        <div>
+          <div class="setting-label">Hardcore Mode (NMPZ)</div>
+          <div class="setting-sub">No Move, No Pan, No Zoom clues in Satellite</div>
+        </div>
+        <button id="opt-nmpz" class="toggle-switch" role="switch" aria-checked="false"></button>
+      </div>
+
+      <div style="padding-top: 12px;">
+        <div class="setting-label">Optional Google Maps JS API Key</div>
+        <div class="setting-sub">Only required if you want interactive Street View 360° mode. Stored locally in your browser.</div>
+        <input id="opt-gmaps-key" class="text-input" type="password" placeholder="AIzaSy... (optional)" autocomplete="off" />
+      </div>
+
+      <div class="start-actions" style="margin-top: 16px;">
+        <button id="btn-save-options" class="btn-primary">Save & Apply</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= TOAST NOTIFICATION ================= -->
+  <div id="toast"></div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    (() => {
+      'use strict';
+
+      /* ================= REGION DEFINITIONS ================= */
+      const REGIONS = [
+        { id: 'world', label: 'World', maxDistKm: 14916 },
+        { id: 'landmarks', label: 'Landmarks & Stadiums', maxDistKm: 14916 },
+        { id: 'india', label: 'India', maxDistKm: 3200 },
+        { id: 'europe', label: 'Europe', maxDistKm: 4200 },
+        { id: 'asia', label: 'Asia', maxDistKm: 8500 },
+        { id: 'americas', label: 'Americas', maxDistKm: 12000 },
+        { id: 'africa_oceania', label: 'Africa & Oceania', maxDistKm: 13000 }
+      ];
+
+      /* ================= CURATED VERIFIED COORDINATE DATABASE (125 LOCATIONS) ================= */
+      // Fields: [name, country, region, lat, lng, isLandmark]
+      const RAW_LOCATIONS = [
+        // --- INDIA (22) ---
+        ['Taj Mahal, Agra', 'India', 'india', 27.1751, 78.0421, 1],
+        ['Vidhana Soudha, Bengaluru', 'India', 'india', 12.9797, 77.5907, 1],
+        ['Mysore Palace, Mysuru', 'India', 'india', 12.3052, 76.6552, 1],
+        ['Hampi Virupaksha Temple', 'India', 'india', 15.3350, 76.4600, 1],
+        ['Gateway of India, Mumbai', 'India', 'india', 18.9220, 72.8347, 1],
+        ['India Gate, New Delhi', 'India', 'india', 28.6129, 77.2295, 1],
+        ['Red Fort, Delhi', 'India', 'india', 28.6562, 77.2410, 1],
+        ['Hawa Mahal, Jaipur', 'India', 'india', 26.9239, 75.8267, 1],
+        ['Amer Fort, Jaipur', 'India', 'india', 26.9855, 75.8513, 1],
+        ['Golden Temple, Amritsar', 'India', 'india', 31.6200, 74.8765, 1],
+        ['Charminar, Hyderabad', 'India', 'india', 17.3616, 78.4747, 1],
+        ['Victoria Memorial, Kolkata', 'India', 'india', 22.5448, 88.3426, 1],
+        ['Howrah Bridge, Kolkata', 'India', 'india', 22.5851, 88.3468, 0],
+        ['Dashashwamedh Ghat, Varanasi', 'India', 'india', 25.3068, 83.0104, 0],
+        ['Narendra Modi Stadium, Ahmedabad', 'India', 'india', 23.0917, 72.5975, 1],
+        ['M. Chinnaswamy Stadium, Bengaluru', 'India', 'india', 12.9788, 77.5996, 1],
+        ['Fort Kochi Chinese Fishing Nets', 'India', 'india', 9.9675, 76.2428, 0],
+        ['Marina Beach, Chennai', 'India', 'india', 13.0500, 80.2824, 0],
+        ['Meenakshi Temple, Madurai', 'India', 'india', 9.9195, 78.1193, 1],
+        ['Leh Palace, Ladakh', 'India', 'india', 34.1659, 77.5865, 0],
+        ['Palolem Beach, Goa', 'India', 'india', 15.0100, 74.0232, 0],
+        ['Statue of Unity, Kevadia', 'India', 'india', 21.8380, 73.7191, 1],
+
+        // --- EUROPE (28) ---
+        ['Eiffel Tower, Paris', 'France', 'europe', 48.8584, 2.2945, 1],
+        ['Arc de Triomphe, Paris', 'France', 'europe', 48.8738, 2.2950, 1],
+        ['Colosseum, Rome', 'Italy', 'europe', 41.8902, 12.4922, 1],
+        ['St. Peter\'s Square, Vatican', 'Vatican City', 'europe', 41.9022, 12.4573, 1],
+        ['Piazza San Marco, Venice', 'Italy', 'europe', 45.4342, 12.3388, 1],
+        ['Leaning Tower of Pisa', 'Italy', 'europe', 43.7230, 10.3966, 1],
+        ['Sagrada Familia, Barcelona', 'Spain', 'europe', 41.4036, 2.1744, 1],
+        ['Santiago Bernabéu, Madrid', 'Spain', 'europe', 40.4531, -3.6883, 1],
+        ['Alhambra, Granada', 'Spain', 'europe', 37.1761, -3.5881, 1],
+        ['Tower Bridge, London', 'United Kingdom', 'europe', 51.5055, -0.0754, 1],
+        ['Wembley Stadium, London', 'United Kingdom', 'europe', 51.5560, -0.2796, 1],
+        ['Stonehenge, Wiltshire', 'United Kingdom', 'europe', 51.1789, -1.8262, 1],
+        ['Edinburgh Castle, Scotland', 'United Kingdom', 'europe', 55.9486, -3.1999, 1],
+        ['Swansea Marina & Bay', 'United Kingdom', 'europe', 51.6152, -3.9375, 0],
+        ['Acropolis of Athens', 'Greece', 'europe', 37.9715, 23.7257, 1],
+        ['Oia Caldera, Santorini', 'Greece', 'europe', 36.4618, 25.3753, 0],
+        ['Brandenburg Gate, Berlin', 'Germany', 'europe', 52.5163, 13.3777, 1],
+        ['Allianz Arena, Munich', 'Germany', 'europe', 48.2188, 11.6247, 1],
+        ['Neuschwanstein Castle, Bavaria', 'Germany', 'europe', 47.5576, 10.7498, 1],
+        ['Amsterdam Canal Ring', 'Netherlands', 'europe', 52.3676, 4.8897, 0],
+        ['Charles Bridge, Prague', 'Czechia', 'europe', 50.0865, 14.4114, 1],
+        ['Dubrovnik Old Town', 'Croatia', 'europe', 42.6407, 18.1083, 1],
+        ['Helsinki Senate Square', 'Finland', 'europe', 60.1695, 24.9522, 0],
+        ['Santa Claus Village, Rovaniemi', 'Finland', 'europe', 66.5436, 25.8472, 0],
+        ['Hallgrímskirkja, Reykjavik', 'Iceland', 'europe', 64.1417, -21.9266, 0],
+        ['Hagia Sophia, Istanbul', 'Turkey', 'europe', 41.0086, 28.9802, 1],
+        ['Belém Tower, Lisbon', 'Portugal', 'europe', 38.6916, -9.2160, 1],
+        ['Matterhorn Base, Zermatt', 'Switzerland', 'europe', 46.0207, 7.7491, 0],
+
+        // --- ASIA (25) ---
+        ['Shibuya Crossing, Tokyo', 'Japan', 'asia', 35.6595, 139.7004, 1],
+        ['Tokyo Skytree', 'Japan', 'asia', 35.7101, 139.8107, 1],
+        ['Osaka Castle', 'Japan', 'asia', 34.6873, 135.5262, 1],
+        ['Kinkaku-ji, Kyoto', 'Japan', 'asia', 35.0394, 135.7292, 1],
+        ['Gyeongbokgung Palace, Seoul', 'South Korea', 'asia', 37.5796, 126.9770, 1],
+        ['N Seoul Tower, Namsan', 'South Korea', 'asia', 37.5512, 126.9882, 0],
+        ['Marina Bay Sands, Singapore', 'Singapore', 'asia', 1.2834, 103.8607, 1],
+        ['Petronas Towers, Kuala Lumpur', 'Malaysia', 'asia', 3.1579, 101.7116, 1],
+        ['Burj Khalifa, Dubai', 'UAE', 'asia', 25.1972, 55.2744, 1],
+        ['Palm Jumeirah Crescent, Dubai', 'UAE', 'asia', 25.1124, 55.1390, 1],
+        ['Sheikh Zayed Mosque, Abu Dhabi', 'UAE', 'asia', 24.4128, 54.4750, 1],
+        ['Grand Palace, Bangkok', 'Thailand', 'asia', 13.7500, 100.4913, 1],
+        ['Angkor Wat, Siem Reap', 'Cambodia', 'asia', 13.4125, 103.8670, 1],
+        ['Forbidden City, Beijing', 'China', 'asia', 39.9163, 116.3972, 1],
+        ['Beijing National Stadium', 'China', 'asia', 39.9929, 116.3965, 1],
+        ['Oriental Pearl Tower, Shanghai', 'China', 'asia', 31.2397, 121.4998, 1],
+        ['Victoria Harbour, Hong Kong', 'Hong Kong', 'asia', 22.2908, 114.1722, 0],
+        ['Taipei 101, Taipei', 'Taiwan', 'asia', 25.0339, 121.5645, 1],
+        ['Borobudur Temple, Java', 'Indonesia', 'asia', -7.6079, 110.2038, 1],
+        ['Tanah Lot Temple, Bali', 'Indonesia', 'asia', -8.6212, 115.0868, 0],
+        ['Petra Treasury Canyon', 'Jordan', 'asia', 30.3222, 35.4517, 1],
+        ['Boudhanath Stupa, Kathmandu', 'Nepal', 'asia', 27.7215, 85.3620, 1],
+        ['Sigiriya Rock Fortress', 'Sri Lanka', 'asia', 7.9570, 80.7603, 1],
+        ['Ha Long Bay Marina', 'Vietnam', 'asia', 20.9505, 107.0734, 0],
+        ['Registan Square, Samarkand', 'Uzbekistan', 'asia', 39.6547, 66.9756, 1],
+
+        // --- AMERICAS (26) ---
+        ['Statue of Liberty, New York', 'USA', 'americas', 40.6892, -74.0445, 1],
+        ['Central Park Reservoir, NYC', 'USA', 'americas', 40.7851, -73.9683, 1],
+        ['Golden Gate Bridge, San Francisco', 'USA', 'americas', 37.8199, -122.4783, 1],
+        ['Alcatraz Island, San Francisco', 'USA', 'americas', 37.8270, -122.4230, 1],
+        ['The Pentagon, Arlington', 'USA', 'americas', 38.8719, -77.0563, 1],
+        ['National Mall & Lincoln Memorial', 'USA', 'americas', 38.8893, -77.0502, 1],
+        ['Bellagio Fountains, Las Vegas', 'USA', 'americas', 36.1126, -115.1767, 1],
+        ['Hollywood Sign, Los Angeles', 'USA', 'americas', 34.1341, -118.3215, 1],
+        ['Millennium Park, Chicago', 'USA', 'americas', 41.8826, -87.6226, 0],
+        ['Space Needle, Seattle', 'USA', 'americas', 47.6205, -122.3493, 1],
+        ['Hoover Dam, Nevada/Arizona', 'USA', 'americas', 36.0160, -114.7377, 1],
+        ['Apple Park, Cupertino', 'USA', 'americas', 37.3346, -122.0090, 1],
+        ['CN Tower & Rogers Centre, Toronto', 'Canada', 'americas', 43.6426, -79.3871, 1],
+        ['Niagara Falls Horseshoe', 'Canada', 'americas', 43.0799, -79.0747, 1],
+        ['Stanley Park, Vancouver', 'Canada', 'americas', 49.3017, -123.1417, 0],
+        ['Chichén Itzá, Yucatán', 'Mexico', 'americas', 20.6843, -88.5678, 1],
+        ['Zócalo, Mexico City', 'Mexico', 'americas', 19.4326, -99.1332, 0],
+        ['Teotihuacan Pyramid of the Sun', 'Mexico', 'americas', 19.6925, -98.8438, 1],
+        ['Christ the Redeemer, Rio', 'Brazil', 'americas', -22.9519, -43.2105, 1],
+        ['Maracanã Stadium, Rio', 'Brazil', 'americas', -22.9121, -43.2302, 1],
+        ['Copacabana Beach, Rio', 'Brazil', 'americas', -22.9711, -43.1822, 0],
+        ['Machu Picchu, Cusco', 'Peru', 'americas', -13.1631, -72.5450, 1],
+        ['La Bombonera, Buenos Aires', 'Argentina', 'americas', -34.6356, -58.3648, 1],
+        ['Obelisco, Buenos Aires', 'Argentina', 'americas', -34.6037, -58.3816, 0],
+        ['Old Havana Capitolio', 'Cuba', 'americas', 23.1353, -82.3596, 0],
+        ['Panama Canal Miraflores Locks', 'Panama', 'americas', 8.9972, -79.5914, 1],
+
+        // --- AFRICA & OCEANIA (24) ---
+        ['Great Pyramid of Giza', 'Egypt', 'africa_oceania', 29.9792, 31.1342, 1],
+        ['Karnak Temple, Luxor', 'Egypt', 'africa_oceania', 25.7188, 32.6573, 1],
+        ['V&A Waterfront, Cape Town', 'South Africa', 'africa_oceania', -33.9036, 18.4205, 0],
+        ['Cape Town Stadium', 'South Africa', 'africa_oceania', -33.9035, 18.4111, 1],
+        ['Table Mountain Summit', 'South Africa', 'africa_oceania', -33.9628, 18.4098, 0],
+        ['Jemaa el-Fnaa, Marrakech', 'Morocco', 'africa_oceania', 31.6258, -7.9891, 0],
+        ['Hassan II Mosque, Casablanca', 'Morocco', 'africa_oceania', 33.6085, -7.6327, 1],
+        ['Victoria Falls, Zimbabwe/Zambia', 'Zimbabwe', 'africa_oceania', -17.9243, 25.8572, 1],
+        ['Stone Town, Zanzibar', 'Tanzania', 'africa_oceania', -6.1622, 39.1875, 0],
+        ['Nairobi National Museum Area', 'Kenya', 'africa_oceania', -1.2747, 36.8143, 0],
+        ['Lagos Lekki-Ikoyi Link Bridge', 'Nigeria', 'africa_oceania', 6.4478, 3.4553, 0],
+        ['Carthage Amphitheatre, Tunis', 'Tunisia', 'africa_oceania', 36.8562, 10.3147, 0],
+        ['Sydney Opera House', 'Australia', 'africa_oceania', -33.8568, 151.2153, 1],
+        ['Sydney Harbour Bridge', 'Australia', 'africa_oceania', -33.8523, 151.2108, 1],
+        ['Melbourne Cricket Ground (MCG)', 'Australia', 'africa_oceania', -37.8200, 144.9834, 1],
+        ['Uluru (Ayers Rock)', 'Australia', 'africa_oceania', -25.3444, 131.0369, 1],
+        ['Bondi Beach, Sydney', 'Australia', 'africa_oceania', -33.8915, 151.2767, 0],
+        ['Perth Optus Stadium', 'Australia', 'africa_oceania', -31.9511, 115.8890, 1],
+        ['Brisbane South Bank', 'Australia', 'africa_oceania', -27.4792, 153.0235, 0],
+        ['Sky Tower, Auckland', 'New Zealand', 'africa_oceania', -36.8485, 174.7622, 1],
+        ['Queenstown Bay, South Island', 'New Zealand', 'africa_oceania', -45.0312, 168.6626, 0],
+        ['Milford Sound Wharf', 'New Zealand', 'africa_oceania', -44.6716, 167.9256, 0],
+        ['Bora Bora Lagoon', 'French Polynesia', 'africa_oceania', -16.5004, -151.7415, 0],
+        ['Suva Waterfront, Fiji', 'Fiji', 'africa_oceania', -18.1416, 178.4233, 0]
+      ];
+
+      const LOCATIONS = RAW_LOCATIONS.map(([name, country, region, lat, lng, isLandmark]) => ({
+        name, country, region, lat, lng, isLandmark: Boolean(isLandmark)
+      }));
+
+      /* ================= SAFE STORAGE HELPERS ================= */
+      const storage = {
+        get(key, fallback) {
+          try {
+            const raw = localStorage.getItem(key);
+            return raw ? JSON.parse(raw) : fallback;
+          } catch {
+            return fallback;
+          }
+        },
+        set(key, val) {
+          try {
+            localStorage.setItem(key, JSON.stringify(val));
+          } catch {
+            /* ignore storage quota or iframe restrictions */
+          }
+        }
+      };
+
+      /* ================= DEFAULT SETTINGS & STATE ================= */
+      const settings = Object.assign({
+        satProvider: 'google',
+        mapStyle: 'voyager',
+        units: 'km',
+        timerSec: 0,
+        nmpz: false,
+        gmapsKey: ''
+      }, storage.get('terrapin_settings_v2', {}));
+
+      const personalBests = storage.get('terrapin_pb_v2', {});
+
+      const state = {
+        mode: 'satellite',       // 'satellite' | 'kartaview' | 'streetview'
+        activeRoundMode: 'satellite',
+        region: 'world',
+        seed: '',
+        roundsTotal: 5,
+        roundIndex: 0,
+        roundLocations: [],
+        results: [],
+        totalScore: 0,
+        cluesLeft: 2,
+        currentSatZoom: 15,
+        guessLatLng: null,
+        mapPinned: false,
+        mapOpen: false,
+        inRound: false,
+        timerRemaining: 0,
+        timerId: null,
+        satTileErrorCount: 0,
+        kvPhotos: [],
+        kvIndex: 0,
+        kvTransform: { x: 0, y: 0, scale: 1 },
+        gmapsLoadedKey: ''
+      };
+
+      /* ================= MAP INSTANCES & LAYERS ================= */
+      let satMap = null;
+      let satTileLayer = null;
+      let guessMap = null;
+      let guessTileLayer = null;
+      let guessPinLayer = null;
+      let resultMap = null;
+      let resultTileLayer = null;
+      let resultOverlayLayer = null;
+      let summaryMap = null;
+      let summaryTileLayer = null;
+      let summaryOverlayLayer = null;
+      let gsvPano = null;
+
+      /* ================= DOM SHORTCUTS ================= */
+      const $ = (id) => document.getElementById(id);
+
+      const els = {
+        hudRound: $('hud-round'),
+        hudScore: $('hud-score'),
+        hudTimerBox: $('hud-timer-box'),
+        hudTimer: $('hud-timer'),
+        btnMenu: $('btn-menu'),
+        btnToggleMap: $('btn-toggle-map'),
+        btnOptions: $('btn-options'),
+
+        wrapSat: $('wrap-satellite'),
+        wrapKv: $('wrap-kartaview'),
+        wrapGsv: $('wrap-streetview'),
+        kvImg: $('kv-img'),
+        kvCompass: $('kv-compass'),
+        badgeMode: $('badge-mode-text'),
+        badgeRegion: $('badge-region-text'),
+
+        btnZoomClue: $('btn-zoom-clue'),
+        clueCount: $('clue-count'),
+        btnNextRoad: $('btn-next-road'),
+        btnRecenter: $('btn-recenter'),
+
+        loadingBanner: $('loading-banner'),
+        loadingText: $('loading-text'),
+        toast: $('toast'),
+
+        guessPanel: $('guess-panel'),
+        btnPinMap: $('btn-pin-map'),
+        btnHideMap: $('btn-hide-map'),
+        btnSubmitGuess: $('btn-submit-guess'),
+
+        screenStart: $('screen-start'),
+        startModeGrid: $('start-mode-grid'),
+        startRegionGrid: $('start-region-grid'),
+        btnStartGame: $('btn-start-game'),
+        btnStartOptions: $('btn-start-options'),
+        pbRegionLabel: $('pb-region-label'),
+        pbScoreVal: $('pb-score-val'),
+        seedIndicator: $('seed-indicator'),
+
+        screenResult: $('screen-result'),
+        resLocName: $('res-loc-name'),
+        resLocMeta: $('res-loc-meta'),
+        resPoints: $('res-points'),
+        resDistance: $('res-distance'),
+        resBarFill: $('res-bar-fill'),
+        btnNextRound: $('btn-next-round'),
+
+        screenSummary: $('screen-summary'),
+        sumSubtitle: $('sum-subtitle'),
+        sumTotalScore: $('sum-total-score'),
+        sumPbNote: $('sum-pb-note'),
+        summaryList: $('summary-list'),
+        btnPlayAgain: $('btn-play-again'),
+        btnCopyChallenge: $('btn-copy-challenge'),
+        btnSummaryHome: $('btn-summary-home'),
+
+        modalMenu: $('modal-menu'),
+        menuModeGrid: $('menu-mode-grid'),
+        menuRegionGrid: $('menu-region-grid'),
+        btnMenuRestart: $('btn-menu-restart'),
+        btnMenuShare: $('btn-menu-share'),
+        btnMenuOptions: $('btn-menu-options'),
+        btnMenuHome: $('btn-menu-home'),
+
+        modalOptions: $('modal-options'),
+        optSatProvider: $('opt-sat-provider'),
+        optMapStyle: $('opt-map-style'),
+        optUnits: $('opt-units'),
+        optTimer: $('opt-timer'),
+        optNmpz: $('opt-nmpz'),
+        optGmapsKey: $('opt-gmaps-key'),
+        btnSaveOptions: $('btn-save-options')
+      };
+
+      /* ================= UTILITY FUNCTIONS ================= */
+      let toastTimer = null;
+      function showToast(msg, duration = 2800) {
+        els.toast.textContent = msg;
+        els.toast.classList.add('show');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => els.toast.classList.remove('show'), duration);
+      }
+
+      function setLoading(show, text = 'Loading location...') {
+        els.loadingText.textContent = text;
+        els.loadingBanner.classList.toggle('hidden', !show);
+      }
+
+      function escapeHtml(str) {
+        return String(str)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      }
+
+      function randomSeed() {
+        const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+        let out = 'TP';
+        for (let i = 0; i < 5; i++) {
+          out += chars[Math.floor(Math.random() * chars.length)];
+        }
+        return out;
+      }
+
+      function hashString(str) {
+        let h = 2166136261 >>> 0;
+        for (let i = 0; i < str.length; i++) {
+          h ^= str.charCodeAt(i);
+          h = Math.imul(h, 16777619);
+        }
+        return h >>> 0;
+      }
+
+      function mulberry32(seedInt) {
+        let a = seedInt >>> 0;
+        return function () {
+          a |= 0;
+          a = (a + 0x6D2B79F5) | 0;
+          let t = Math.imul(a ^ (a >>> 15), 1 | a);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+
+      function wrapLng(lng) {
+        return ((((lng + 180) % 360) + 360) % 360) - 180;
+      }
+
+      function haversineKm(lat1, lng1, lat2, lng2) {
+        const toRad = (deg) => (deg * Math.PI) / 180;
+        const R = 6371;
+        const dLat = toRad(lat2 - lat1);
+        const dLng = toRad(wrapLng(lng2) - wrapLng(lng1));
+        const a =
+          Math.sin(dLat / 2) ** 2 +
+          Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+        return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+      }
+
+      function computeScore(distKm, regionId) {
+        if (distKm <= 0.15) return 5000;
+        const reg = REGIONS.find((r) => r.id === regionId) || REGIONS[0];
+        const raw = 5000 * Math.exp((-10 * distKm) / reg.maxDistKm);
+        return Math.max(0, Math.min(5000, Math.round(raw)));
+      }
+
+      function formatDistance(km) {
+        if (km == null || !isFinite(km)) return 'No guess placed';
+        if (settings.units === 'mi') {
+          const mi = km * 0.621371;
+          return mi < 1 ? `${Math.round(mi * 5280)} ft` : `${mi < 10 ? mi.toFixed(1) : Math.round(mi).toLocaleString()} mi`;
+        }
+        return km < 1 ? `${Math.round(km * 1000)} m` : `${km < 10 ? km.toFixed(1) : Math.round(km).toLocaleString()} km`;
+      }
+
+      function getRegionMeta(regionId) {
+        return REGIONS.find((r) => r.id === regionId) || REGIONS[0];
+      }
+
+      function getModeLabel(mode) {
+        if (mode === 'kartaview') return 'Street Level';
+        if (mode === 'streetview') return 'Street View 360°';
+        return 'Satellite';
+      }
+
+      function getBaseMapTileUrl(style) {
+        if (style === 'dark') return 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png';
+        if (style === 'positron') return 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png';
+        return 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png';
+      }
+
+      function createSatTileLayer(provider) {
+        if (provider === 'esri') {
+          return L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+            maxZoom: 19,
+            attribution: 'Esri World Imagery'
+          });
+        }
+        const layer = L.tileLayer('https://mt{s}.google.com/vt/lyrs=s&x={x}&y={y}&z={z}', {
+          subdomains: ['0', '1', '2', '3'],
+          maxZoom: 20,
+          attribution: 'Google Satellite'
+        });
+        layer.on('tileerror', () => {
+          state.satTileErrorCount++;
+          if (state.satTileErrorCount === 5 && settings.satProvider === 'google') {
+            showToast('Google tiles unavailable — switched to Esri Satellite');
+            applySatelliteProvider('esri');
+          }
+        });
+        return layer;
+      }
+
+      function makeMarkerIcon(color, label = '') {
+        return L.divIcon({
+          className: 'tp-pin',
+          html: `<div style="
+            width:22px;height:22px;border-radius:50%;
+            background:${color};border:2.5px solid #ffffff;
+            box-shadow:0 3px 10px rgba(0,0,0,0.65);
+            display:flex;align-items:center;justify-content:center;
+            font-size:10px;font-weight:800;color:#081016;
+          ">${escapeHtml(label)}</div>`,
+          iconSize: [22, 22],
+          iconAnchor: [11, 11]
+        });
+      }
+
+      /* ================= MAP INITIALIZATION ================= */
+      function initMaps() {
+        // 1. Satellite Viewport Map
+        satMap = L.map('sat-viewport', {
+          zoomControl: false,
+          attributionControl: false,
+          scrollWheelZoom: true,
+          doubleClickZoom: false,
+          boxZoom: false,
+          keyboard: false,
+          minZoom: 11,
+          maxZoom: 18,
+          maxBoundsViscosity: 1.0
+        }).setView([20, 0], 15);
+
+        satTileLayer = createSatTileLayer(settings.satProvider).addTo(satMap);
+
+        // 2. Guessing Map
+        guessMap = L.map('guess-map', {
+          zoomControl: true,
+          attributionControl: false,
+          worldCopyJump: true,
+          minZoom: 1,
+          maxZoom: 18
+        }).setView([20, 10], 2);
+
+        guessTileLayer = L.tileLayer(getBaseMapTileUrl(settings.mapStyle), {
+          subdomains: 'abcd',
+          maxZoom: 19
+        }).addTo(guessMap);
+
+        guessPinLayer = L.layerGroup().addTo(guessMap);
+
+        guessMap.on('click', (e) => {
+          if (!state.inRound) return;
+          const lat = e.latlng.lat;
+          const lng = wrapLng(e.latlng.lng);
+          state.guessLatLng = { lat, lng };
+          guessPinLayer.clearLayers();
+          L.marker([lat, lng], { icon: makeMarkerIcon('#10b981') }).addTo(guessPinLayer);
+          els.btnSubmitGuess.disabled = false;
+          els.btnSubmitGuess.textContent = 'Lock In Guess';
+        });
+
+        // 3. Result Map
+        resultMap = L.map('result-map', {
+          zoomControl: true,
+          attributionControl: false,
+          worldCopyJump: true
+        }).setView([20, 0], 2);
+
+        resultTileLayer = L.tileLayer(getBaseMapTileUrl(settings.mapStyle), {
+          subdomains: 'abcd',
+          maxZoom: 19
+        }).addTo(resultMap);
+
+        resultOverlayLayer = L.layerGroup().addTo(resultMap);
+
+        // 4. Summary Map
+        summaryMap = L.map('summary-map', {
+          zoomControl: true,
+          attributionControl: false,
+          worldCopyJump: true
+        }).setView([20, 0], 2);
+
+        summaryTileLayer = L.tileLayer(getBaseMapTileUrl(settings.mapStyle), {
+          subdomains: 'abcd',
+          maxZoom: 19
+        }).addTo(summaryMap);
+
+        summaryOverlayLayer = L.layerGroup().addTo(summaryMap);
+
+        // ResizeObserver prevents gray tiles when panels animate or viewport changes
+        if (typeof ResizeObserver !== 'undefined') {
+          const roGuess = new ResizeObserver(() => {
+            if (guessMap) guessMap.invalidateSize(false);
+          });
+          roGuess.observe($('guess-map-wrap'));
+
+          const roSat = new ResizeObserver(() => {
+            if (satMap) satMap.invalidateSize(false);
+          });
+          roSat.observe($('sat-viewport'));
+        }
+      }
+
+      function applySatelliteProvider(provider) {
+        if (!satMap) return;
+        if (satTileLayer) satMap.removeLayer(satTileLayer);
+        satTileLayer = createSatTileLayer(provider).addTo(satMap);
+      }
+
+      function applyBaseMapStyle(style) {
+        const url = getBaseMapTileUrl(style);
+        [
+          [guessMap, 'guess'],
+          [resultMap, 'result'],
+          [summaryMap, 'summary']
+        ].forEach(([map, key]) => {
+          if (!map) return;
+          if (key === 'guess' && guessTileLayer) map.removeLayer(guessTileLayer);
+          if (key === 'result' && resultTileLayer) map.removeLayer(resultTileLayer);
+          if (key === 'summary' && summaryTileLayer) map.removeLayer(summaryTileLayer);
+          const layer = L.tileLayer(url, { subdomains: 'abcd', maxZoom: 19 }).addTo(map);
+          if (key === 'guess') guessTileLayer = layer;
+          if (key === 'result') resultTileLayer = layer;
+          if (key === 'summary') summaryTileLayer = layer;
+        });
+      }
+
+      /* ================= ROUND GENERATION ================= */
+      function buildRoundLocations(regionId, seedStr) {
+        let pool = LOCATIONS;
+        if (regionId === 'landmarks') {
+          pool = LOCATIONS.filter((l) => l.isLandmark);
+        } else if (regionId !== 'world') {
+          pool = LOCATIONS.filter((l) => l.region === regionId);
+        }
+        if (pool.length < state.roundsTotal) pool = LOCATIONS.slice();
+
+        const rng = mulberry32(hashString(`${regionId}:${seedStr}`));
+        const copy = pool.slice();
+        for (let i = copy.length - 1; i > 0; i--) {
+          const j = Math.floor(rng() * (i + 1));
+          [copy[i], copy[j]] = [copy[j], copy[i]];
+        }
+        return copy.slice(0, state.roundsTotal);
+      }
+
+      /* ================= GAME LIFECYCLE ================= */
+      function startGame(customSeed = null) {
+        clearRoundTimer();
+        state.seed = customSeed || state.seed || randomSeed();
+        state.roundIndex = 0;
+        state.results = [];
+        state.totalScore = 0;
+        state.roundLocations = buildRoundLocations(state.region, state.seed);
+
+        updateUrlHash();
+        els.screenStart.classList.add('hidden');
+        els.screenResult.classList.add('hidden');
+        els.screenSummary.classList.add('hidden');
+        closeAllModals();
+
+        syncMenuSelections();
+        loadRound(0);
+      }
+
+      async function loadRound(index) {
+        clearRoundTimer();
+        state.roundIndex = index;
+        state.inRound = true;
+        state.guessLatLng = null;
+        state.cluesLeft = settings.nmpz ? 0 : 2;
+        state.currentSatZoom = 15;
+        state.satTileErrorCount = 0;
+
+        const loc = state.roundLocations[index];
+
+        // Update HUD
+        els.hudRound.textContent = `${index + 1} / ${state.roundsTotal}`;
+        els.hudScore.textContent = state.totalScore.toLocaleString();
+        els.badgeRegion.textContent = getRegionMeta(state.region).label;
+
+        // Reset guess map
+        guessPinLayer.clearLayers();
+        els.btnSubmitGuess.disabled = true;
+        els.btnSubmitGuess.textContent = 'Click Map to Place Pin';
+        resetGuessMapView();
+
+        // On desktop show guess map by default; on mobile keep closed until tapped
+        const isMobile = window.innerWidth <= 720;
+        setGuessMapOpen(!isMobile);
+
+        // Load imagery according to selected mode
+        if (state.mode === 'kartaview') {
+          await loadKartaViewRound(loc);
+        } else if (state.mode === 'streetview') {
+          await loadStreetViewRound(loc);
+        } else {
+          loadSatelliteRound(loc);
+        }
+
+        // Start timer if configured
+        startRoundTimer();
+      }
+
+      function resetGuessMapView() {
+        const viewMap = {
+          world: [[20, 10], 2],
+          landmarks: [[20, 10], 2],
+          india: [[22.5, 79.0], 4],
+          europe: [[50.0, 12.0], 4],
+          asia: [[30.0, 100.0], 3],
+          americas: [[15.0, -78.0], 3],
+          africa_oceania: [[-10.0, 80.0], 2]
+        };
+        const [center, zoom] = viewMap[state.region] || viewMap.world;
+        guessMap.setView(center, zoom, { animate: false });
+      }
+
+      /* ================= MODE 1: SATELLITE VIEW ================= */
+      function loadSatelliteRound(loc) {
+        state.activeRoundMode = 'satellite';
+        els.wrapSat.classList.remove('hidden');
+        els.wrapKv.classList.add('hidden');
+        els.wrapGsv.classList.add('hidden');
+        els.btnNextRoad.classList.add('hidden');
+        els.btnZoomClue.classList.remove('hidden');
+        els.badgeMode.textContent = settings.nmpz ? 'Satellite (NMPZ)' : 'Satellite';
+
+        setLoading(false);
+        configureSatelliteConstraints(loc, 15);
+        updateClueButton();
+        setTimeout(() => satMap.invalidateSize(false), 60);
+      }
+
+      function configureSatelliteConstraints(loc, minAllowedZoom) {
+        const latSpan = 0.015; // ~1.6 km anti-cheat pan radius
+        const cosLat = Math.max(0.2, Math.cos((loc.lat * Math.PI) / 180));
+        const lngSpan = latSpan / cosLat;
+
+        const bounds = L.latLngBounds(
+          [loc.lat - latSpan, loc.lng - lngSpan],
+          [loc.lat + latSpan, loc.lng + lngSpan]
+        );
+
+        satMap.setMinZoom(minAllowedZoom);
+        satMap.setMaxZoom(settings.nmpz ? minAllowedZoom : 18);
+        satMap.setMaxBounds(bounds);
+        satMap.setView([loc.lat, loc.lng], minAllowedZoom, { animate: false });
+
+        if (settings.nmpz) {
+          satMap.dragging.disable();
+          satMap.scrollWheelZoom.disable();
+          satMap.touchZoom.disable();
+        } else {
+          satMap.dragging.enable();
+          satMap.scrollWheelZoom.enable();
+          satMap.touchZoom.enable();
+        }
+      }
+
+      function useZoomClue() {
+        if (!state.inRound || state.activeRoundMode !== 'satellite') return;
+        if (settings.nmpz || state.cluesLeft <= 0) return;
+
+        const loc = state.roundLocations[state.roundIndex];
+        state.cluesLeft--;
+        state.currentSatZoom = state.cluesLeft === 1 ? 13 : 11;
+        configureSatelliteConstraints(loc, state.currentSatZoom);
+        updateClueButton();
+        showToast(`Zoomed out to level ${state.currentSatZoom}`);
+      }
+
+      function updateClueButton() {
+        if (settings.nmpz) {
+          els.btnZoomClue.disabled = true;
+          els.clueCount.textContent = 'NMPZ';
+          return;
+        }
+        els.btnZoomClue.disabled = state.cluesLeft <= 0;
+        els.clueCount.textContent = `${state.cluesLeft} left`;
+      }
+
+      /* ================= MODE 2: KARTAVIEW STREET LEVEL ================= */
+      async function loadKartaViewRound(loc) {
+        setLoading(true, 'Searching street-level imagery...');
+        state.kvPhotos = [];
+        state.kvIndex = 0;
+
+        try {
+          const controller = new AbortController();
+          const timeoutId = setTimeout(() => controller.abort(), 5500);
+          const url = `https://api.openstreetcam.org/2.0/photo/?lat=${loc.lat}&lng=${loc.lng}&radius=2500&itemsPerPage=12`;
+          const resp = await fetch(url, { signal: controller.signal });
+          clearTimeout(timeoutId);
+
+          if (!resp.ok) throw new Error('KartaView HTTP error');
+          const data = await resp.json();
+          const list = (data && data.result && Array.isArray(data.result.data)) ? data.result.data : [];
+
+          const valid = list
+            .map((p) => {
+              const imgUrl = p.fileurlProc || p.fileurlLth || p.fileurl;
+              return imgUrl ? { url: imgUrl, heading: p.heading } : null;
+            })
+            .filter(Boolean);
+
+          if (!valid.length) throw new Error('No road coverage');
+
+          state.kvPhotos = valid;
+          state.activeRoundMode = 'kartaview';
+          els.wrapSat.classList.add('hidden');
+          els.wrapGsv.classList.add('hidden');
+          els.wrapKv.classList.remove('hidden');
+          els.btnZoomClue.classList.add('hidden');
+          els.btnNextRoad.classList.toggle('hidden', valid.length <= 1);
+          els.badgeMode.textContent = 'Street Level';
+
+          renderKartaViewPhoto(0);
+        } catch {
+          showToast('No street-level coverage here — using Satellite View');
+          loadSatelliteRound(loc);
+        }
+      }
+
+      function renderKartaViewPhoto(idx) {
+        const photo = state.kvPhotos[idx];
+        if (!photo) return;
+        setLoading(true, 'Loading road photo...');
+        state.kvTransform = { x: 0, y: 0, scale: 1 };
+        applyKvTransform();
+
+        const deg = Number(photo.heading);
+        els.kvCompass.textContent = isFinite(deg) ? `Heading: ${Math.round(deg)}°` : 'Street Capture';
+
+        els.kvImg.onload = () => {
+          setLoading(false);
+          fitKartaViewImage();
+        };
+        els.kvImg.onerror = () => {
+          if (idx + 1 < state.kvPhotos.length) {
+            state.kvIndex = idx + 1;
+            renderKartaViewPhoto(state.kvIndex);
+          } else {
+            showToast('Road photo failed — switched to Satellite');
+            loadSatelliteRound(state.roundLocations[state.roundIndex]);
+          }
+        };
+        els.kvImg.src = photo.url;
+      }
+
+      function fitKartaViewImage() {
+        const stageW = els.wrapKv.clientWidth || window.innerWidth;
+        const stageH = els.wrapKv.clientHeight || window.innerHeight;
+        const natW = els.kvImg.naturalWidth || 1280;
+        const natH = els.kvImg.naturalHeight || 720;
+        const baseScale = Math.max(stageW / natW, stageH / natH);
+        els.kvImg.style.width = `${natW * baseScale}px`;
+        els.kvImg.style.height = `${natH * baseScale}px`;
+        state.kvTransform = { x: 0, y: 0, scale: 1 };
+        applyKvTransform();
+      }
+
+      function applyKvTransform() {
+        const { x, y, scale } = state.kvTransform;
+        els.kvImg.style.transform = `translate(calc(-50% + ${x}px), calc(-50% + ${y}px)) scale(${scale})`;
+      }
+
+      function initKartaViewPanZoom() {
+        let dragging = false;
+        let lastX = 0;
+        let lastY = 0;
+        let pinchDist = 0;
+
+        els.wrapKv.addEventListener('mousedown', (e) => {
+          dragging = true;
+          lastX = e.clientX;
+          lastY = e.clientY;
+          els.wrapKv.classList.add('dragging');
+        });
+
+        window.addEventListener('mousemove', (e) => {
+          if (!dragging) return;
+          state.kvTransform.x += e.clientX - lastX;
+          state.kvTransform.y += e.clientY - lastY;
+          lastX = e.clientX;
+          lastY = e.clientY;
+          applyKvTransform();
+        });
+
+        window.addEventListener('mouseup', () => {
+          dragging = false;
+          els.wrapKv.classList.remove('dragging');
+        });
+
+        els.wrapKv.addEventListener('wheel', (e) => {
+          e.preventDefault();
+          const delta = e.deltaY < 0 ? 1.12 : 0.89;
+          state.kvTransform.scale = Math.max(1, Math.min(4.5, state.kvTransform.scale * delta));
+          if (state.kvTransform.scale === 1) {
+            state.kvTransform.x = 0;
+            state.kvTransform.y = 0;
+          }
+          applyKvTransform();
+        }, { passive: false });
+
+        els.wrapKv.addEventListener('touchstart', (e) => {
+          if (e.touches.length === 1) {
+            dragging = true;
+            lastX = e.touches[0].clientX;
+            lastY = e.touches[0].clientY;
+          } else if (e.touches.length === 2) {
+            dragging = false;
+            pinchDist = Math.hypot(
+              e.touches[0].clientX - e.touches[1].clientX,
+              e.touches[0].clientY - e.touches[1].clientY
+            );
+          }
+        }, { passive: true });
+
+        els.wrapKv.addEventListener('touchmove', (e) => {
+          if (e.touches.length === 1 && dragging) {
+            state.kvTransform.x += e.touches[0].clientX - lastX;
+            state.kvTransform.y += e.touches[0].clientY - lastY;
+            lastX = e.touches[0].clientX;
+            lastY = e.touches[0].clientY;
+            applyKvTransform();
+          } else if (e.touches.length === 2 && pinchDist > 0) {
+            const newDist = Math.hypot(
+              e.touches[0].clientX - e.touches[1].clientX,
+              e.touches[0].clientY - e.touches[1].clientY
+            );
+            const ratio = newDist / pinchDist;
+            pinchDist = newDist;
+            state.kvTransform.scale = Math.max(1, Math.min(4.5, state.kvTransform.scale * ratio));
+            applyKvTransform();
+          }
+        }, { passive: true });
+
+        els.wrapKv.addEventListener('touchend', () => {
+          dragging = false;
+          pinchDist = 0;
+        });
+      }
+
+      /* ================= MODE 3: OPTIONAL GOOGLE STREET VIEW 360 ================= */
+      function ensureGoogleMapsScript(apiKey) {
+        return new Promise((resolve, reject) => {
+          if (window.google && window.google.maps && state.gmapsLoadedKey === apiKey) {
+            return resolve();
+          }
+          window.gm_authFailure = () => {
+            reject(new Error('Invalid Google Maps API key'));
+          };
+          const script = document.createElement('script');
+          script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(apiKey)}`;
+          script.async = true;
+          script.defer = true;
+          script.onload = () => {
+            state.gmapsLoadedKey = apiKey;
+            resolve();
+          };
+          script.onerror = () => reject(new Error('Failed to load Google Maps JS API'));
+          document.head.appendChild(script);
+        });
+      }
+
+      async function loadStreetViewRound(loc) {
+        const key = (settings.gmapsKey || '').trim();
+        if (!key) {
+          showToast('Add a Google Maps API key in Options for 360° Street View — using Satellite');
+          loadSatelliteRound(loc);
+          return;
+        }
+
+        setLoading(true, 'Loading Street View 360°...');
+        try {
+          await ensureGoogleMapsScript(key);
+          const svService = new google.maps.StreetViewService();
+          const panoData = await new Promise((resolve, reject) => {
+            svService.getPanorama(
+              { location: { lat: loc.lat, lng: loc.lng }, radius: 1500, preference: google.maps.StreetViewPreference.NEAREST },
+              (data, status) => {
+                if (status === google.maps.StreetViewStatus.OK && data) resolve(data);
+                else reject(new Error('No 360° panorama nearby'));
+              }
+            );
+          });
+
+          state.activeRoundMode = 'streetview';
+          els.wrapSat.classList.add('hidden');
+          els.wrapKv.classList.add('hidden');
+          els.wrapGsv.classList.remove('hidden');
+          els.btnZoomClue.classList.add('hidden');
+          els.btnNextRoad.classList.add('hidden');
+          els.badgeMode.textContent = 'Street View 360°';
+
+          if (!gsvPano) {
+            gsvPano = new google.maps.StreetViewPanorama($('gsv-pano'), {
+              addressControl: false,
+              showRoadLabels: false,
+              fullscreenControl: false,
+              enableCloseButton: false,
+              motionTracking: false
+            });
+          }
+          gsvPano.setPano(panoData.location.pano);
+          gsvPano.setPov({ heading: 0, pitch: 0 });
+          gsvPano.setVisible(true);
+          setLoading(false);
+        } catch (err) {
+          showToast(`${err.message} — switched to Satellite View`);
+          loadSatelliteRound(loc);
+        }
+      }
+
+      /* ================= TIMER ================= */
+      function clearRoundTimer() {
+        if (state.timerId) {
+          clearInterval(state.timerId);
+          state.timerId = null;
+        }
+      }
+
+      function startRoundTimer() {
+        clearRoundTimer();
+        const sec = Number(settings.timerSec) || 0;
+        if (sec <= 0) {
+          els.hudTimerBox.classList.add('hidden');
+          return;
+        }
+        state.timerRemaining = sec;
+        els.hudTimerBox.classList.remove('hidden');
+        renderTimerDisplay();
+
+        state.timerId = setInterval(() => {
+          state.timerRemaining--;
+          renderTimerDisplay();
+          if (state.timerRemaining <= 0) {
+            clearRoundTimer();
+            if (state.inRound) {
+              showToast('Time expired! Locking in guess.');
+              submitGuess(true);
+            }
+          }
+        }, 1000);
+      }
+
+      function renderTimerDisplay() {
+        const m = Math.floor(state.timerRemaining / 60);
+        const s = state.timerRemaining % 60;
+        els.hudTimer.textContent = `${m}:${String(s).padStart(2, '0')}`;
+        els.hudTimer.classList.toggle('warn', state.timerRemaining <= 10);
+      }
+
+      /* ================= SUBMIT GUESS & RESULT VIEW ================= */
+      function submitGuess(timedOut = false) {
+        if (!state.inRound) return;
+        if (!state.guessLatLng && !timedOut) return;
+
+        clearRoundTimer();
+        state.inRound = false;
+        setGuessMapOpen(false);
+
+        const actual = state.roundLocations[state.roundIndex];
+        let distKm = null;
+        let points = 0;
+
+        if (state.guessLatLng) {
+          distKm = haversineKm(state.guessLatLng.lat, state.guessLatLng.lng, actual.lat, actual.lng);
+          points = computeScore(distKm, state.region);
+        }
+
+        state.totalScore += points;
+        state.results.push({
+          round: state.roundIndex + 1,
+          actual,
+          guess: state.guessLatLng ? { ...state.guessLatLng } : null,
+          distKm,
+          points
+        });
+
+        els.hudScore.textContent = state.totalScore.toLocaleString();
+
+        // Populate Result Screen
+        els.resLocName.textContent = actual.name;
+        els.resLocMeta.textContent = `${actual.country} • ${actual.lat.toFixed(4)}, ${actual.lng.toFixed(4)}`;
+        els.resPoints.textContent = `+${points.toLocaleString()} pts`;
+        els.resDistance.textContent = distKm == null ? 'No pin placed in time' : `${formatDistance(distKm)} away`;
+        els.btnNextRound.textContent =
+          state.roundIndex + 1 < state.roundsTotal ? 'Next Round →' : 'View Final Summary →';
+
+        els.resBarFill.style.width = '0%';
+        els.screenResult.classList.remove('hidden');
+        requestAnimationFrame(() => {
+          els.resBarFill.style.width = `${Math.round((points / 5000) * 100)}%`;
+        });
+
+        // Render Result Map
+        resultOverlayLayer.clearLayers();
+        const actualMarker = L.marker([actual.lat, actual.lng], {
+          icon: makeMarkerIcon('#e5b84b', '★')
+        }).bindTooltip(`Actual: ${escapeHtml(actual.name)}`).addTo(resultOverlayLayer);
+
+        setTimeout(() => {
+          resultMap.invalidateSize(false);
+          if (state.guessLatLng) {
+            L.marker([state.guessLatLng.lat, state.guessLatLng.lng], {
+              icon: makeMarkerIcon('#10b981', '●')
+            }).bindTooltip('Your Guess').addTo(resultOverlayLayer);
+
+            L.polyline(
+              [[state.guessLatLng.lat, state.guessLatLng.lng], [actual.lat, actual.lng]],
+              { color: '#e5b84b', weight: 2.5, dashArray: '6 6', opacity: 0.9 }
+            ).addTo(resultOverlayLayer);
+
+            const bounds = L.latLngBounds(
+              [state.guessLatLng.lat, state.guessLatLng.lng],
+              [actual.lat, actual.lng]
+            );
+            resultMap.fitBounds(bounds, { padding: [55, 55], maxZoom: 12 });
+          } else {
+            resultMap.setView([actual.lat, actual.lng], 6);
+            actualMarker.openTooltip();
+          }
+        }, 60);
+      }
+
+      /* ================= FINAL SUMMARY ================= */
+      function showSummary() {
+        els.screenResult.classList.add('hidden');
+        els.screenSummary.classList.remove('hidden');
+
+        const prevBest = personalBests[state.region] || 0;
+        const isNewBest = state.totalScore > prevBest;
+        if (isNewBest) {
+          personalBests[state.region] = state.totalScore;
+          storage.set('terrapin_pb_v2', personalBests);
+        }
+
+        els.sumSubtitle.textContent = `${getRegionMeta(state.region).label} • ${getModeLabel(state.mode)} • Seed ${state.seed}`;
+        els.sumTotalScore.textContent = `${state.totalScore.toLocaleString()} / ${(state.roundsTotal * 5000).toLocaleString()}`;
+        els.sumPbNote.textContent = isNewBest
+          ? 'New Personal Best!'
+          : `Personal Best: ${(personalBests[state.region] || 0).toLocaleString()}`;
+
+        els.summaryList.innerHTML = state.results.map((r) => `
+          <div class="summary-row">
+            <div>
+              <strong>#${r.round} ${escapeHtml(r.actual.name)}</strong>
+              <span style="color:var(--text-2);"> · ${escapeHtml(r.actual.country)}</span>
+            </div>
+            <div class="summary-row-right">
+              <span style="color:var(--text-1);">${escapeHtml(formatDistance(r.distKm))}</span>
+              <span class="summary-pts">${r.points.toLocaleString()}</span>
+            </div>
+          </div>
+        `).join('');
+
+        summaryOverlayLayer.clearLayers();
+        const allCoords = [];
+        state.results.forEach((r) => {
+          allCoords.push([r.actual.lat, r.actual.lng]);
+          L.marker([r.actual.lat, r.actual.lng], {
+            icon: makeMarkerIcon('#e5b84b', String(r.round))
+          }).bindTooltip(`R${r.round}: ${escapeHtml(r.actual.name)}`).addTo(summaryOverlayLayer);
+
+          if (r.guess) {
+            allCoords.push([r.guess.lat, r.guess.lng]);
+            L.marker([r.guess.lat, r.guess.lng], {
+              icon: makeMarkerIcon('#10b981', String(r.round))
+            }).bindTooltip(`R${r.round} Guess`).addTo(summaryOverlayLayer);
+
+            L.polyline(
+              [[r.guess.lat, r.guess.lng], [r.actual.lat, r.actual.lng]],
+              { color: '#10b981', weight: 2, dashArray: '5 5', opacity: 0.8 }
+            ).addTo(summaryOverlayLayer);
+          }
+        });
+
+        setTimeout(() => {
+          summaryMap.invalidateSize(false);
+          if (allCoords.length) {
+            summaryMap.fitBounds(L.latLngBounds(allCoords), { padding: [45, 45], maxZoom: 10 });
+          }
+        }, 60);
+      }
+
+      /* ================= GUESS MAP PANEL CONTROLS ================= */
+      function setGuessMapOpen(open) {
+        state.mapOpen = open;
+        els.guessPanel.classList.toggle('collapsed', !open);
+        els.btnToggleMap.classList.toggle('active', open);
+        if (open) {
+          setTimeout(() => guessMap.invalidateSize(false), 240);
+        }
+      }
+
+      /* ================= URL CHALLENGE SEEDING ================= */
+      function buildChallengeUrl() {
+        const base = window.location.href.split('#')[0];
+        return `${base}#mode=${encodeURIComponent(state.mode)}&region=${encodeURIComponent(state.region)}&seed=${encodeURIComponent(state.seed)}`;
+      }
+
+      function updateUrlHash() {
+        try {
+          const hash = `#mode=${encodeURIComponent(state.mode)}&region=${encodeURIComponent(state.region)}&seed=${encodeURIComponent(state.seed)}`;
+          window.location.replace(hash);
+        } catch {
+          /* ignore in restricted sandboxes */
+        }
+      }
+
+      function parseUrlHash() {
+        const raw = (window.location.hash || '').replace(/^#/, '');
+        if (!raw) return false;
+        const params = new URLSearchParams(raw);
+        const m = params.get('mode');
+        const r = params.get('region');
+        const s = params.get('seed');
+        let matched = false;
+        if (m && ['satellite', 'kartaview', 'streetview'].includes(m)) {
+          state.mode = m;
+          matched = true;
+        }
+        if (r && REGIONS.some((x) => x.id === r)) {
+          state.region = r;
+          matched = true;
+        }
+        if (s && /^[A-Za-z0-9_-]{2,20}$/.test(s)) {
+          state.seed = s.toUpperCase();
+          matched = true;
+        }
+        return matched;
+      }
+
+      async function copyChallengeLink() {
+        if (!state.seed) state.seed = randomSeed();
+        const link = buildChallengeUrl();
+        try {
+          await navigator.clipboard.writeText(link);
+          showToast('Challenge link copied to clipboard!');
+        } catch {
+          window.prompt('Copy this challenge link:', link);
+        }
+      }
+
+      /* ================= UI RENDERING & MODALS ================= */
+      function renderRegionChips() {
+        const makeChips = (container, onPick) => {
+          container.innerHTML = '';
+          REGIONS.forEach((r) => {
+            const btn = document.createElement('button');
+            btn.className = 'region-chip' + (state.region === r.id ? ' selected' : '');
+            btn.dataset.region = r.id;
+            btn.textContent = r.label;
+            btn.addEventListener('click', () => onPick(r.id));
+            container.appendChild(btn);
+          });
+        };
+
+        makeChips(els.startRegionGrid, (regionId) => {
+          state.region = regionId;
+          syncStartSelections();
+        });
+
+        makeChips(els.menuRegionGrid, (regionId) => {
+          state.region = regionId;
+          state.seed = randomSeed();
+          startGame(state.seed);
+          showToast(`Switched region to ${getRegionMeta(regionId).label}`);
+        });
+      }
+
+      function syncStartSelections() {
+        els.startModeGrid.querySelectorAll('.choice-card').forEach((el) => {
+          el.classList.toggle('selected', el.dataset.mode === state.mode);
+        });
+        els.startRegionGrid.querySelectorAll('.region-chip').forEach((el) => {
+          el.classList.toggle('selected', el.dataset.region === state.region);
+        });
+        els.pbRegionLabel.textContent = getRegionMeta(state.region).label;
+        els.pbScoreVal.textContent = (personalBests[state.region] || 0).toLocaleString();
+        els.seedIndicator.textContent = state.seed ? `Challenge Seed: ${state.seed}` : 'Seed: Random';
+      }
+
+      function syncMenuSelections() {
+        els.menuModeGrid.querySelectorAll('.region-chip').forEach((el) => {
+          el.classList.toggle('selected', el.dataset.mode === state.mode);
+        });
+        els.menuRegionGrid.querySelectorAll('.region-chip').forEach((el) => {
+          el.classList.toggle('selected', el.dataset.region === state.region);
+        });
+      }
+
+      function openOptionsModal() {
+        els.optSatProvider.value = settings.satProvider;
+        els.optMapStyle.value = settings.mapStyle;
+        els.optUnits.value = settings.units;
+        els.optTimer.value = String(settings.timerSec);
+        els.optNmpz.classList.toggle('on', Boolean(settings.nmpz));
+        els.optNmpz.setAttribute('aria-checked', String(Boolean(settings.nmpz)));
+        els.optGmapsKey.value = settings.gmapsKey || '';
+        els.modalMenu.classList.add('hidden');
+        els.modalOptions.classList.remove('hidden');
+      }
+
+      function closeAllModals() {
+        els.modalMenu.classList.add('hidden');
+        els.modalOptions.classList.add('hidden');
+      }
+
+      /* ================= EVENT WIRING ================= */
+      function bindEvents() {
+        // Start Screen
+        els.startModeGrid.querySelectorAll('.choice-card').forEach((card) => {
+          card.addEventListener('click', () => {
+            state.mode = card.dataset.mode;
+            syncStartSelections();
+          });
+        });
+
+        els.btnStartGame.addEventListener('click', () => startGame(state.seed || randomSeed()));
+        els.btnStartOptions.addEventListener('click', openOptionsModal);
+
+        // Top HUD
+        els.btnMenu.addEventListener('click', () => {
+          syncMenuSelections();
+          els.modalOptions.classList.add('hidden');
+          els.modalMenu.classList.toggle('hidden');
+        });
+
+        els.btnOptions.addEventListener('click', () => {
+          if (els.modalOptions.classList.contains('hidden')) openOptionsModal();
+          else els.modalOptions.classList.add('hidden');
+        });
+
+        els.btnToggleMap.addEventListener('click', () => {
+          if (!state.inRound) return;
+          setGuessMapOpen(!state.mapOpen);
+        });
+
+        // Guess Panel Desktop Hover Expand + Pin + Hide
+        els.guessPanel.addEventListener('mouseenter', () => {
+          if (window.innerWidth > 720 && !state.mapPinned) {
+            els.guessPanel.classList.add('expanded');
+            setTimeout(() => guessMap.invalidateSize(false), 240);
+          }
+        });
+
+        els.guessPanel.addEventListener('mouseleave', () => {
+          if (window.innerWidth > 720 && !state.mapPinned) {
+            els.guessPanel.classList.remove('expanded');
+            setTimeout(() => guessMap.invalidateSize(false), 240);
+          }
+        });
+
+        els.btnPinMap.addEventListener('click', () => {
+          state.mapPinned = !state.mapPinned;
+          els.btnPinMap.classList.toggle('active', state.mapPinned);
+          els.guessPanel.classList.toggle('pinned', state.mapPinned);
+          setTimeout(() => guessMap.invalidateSize(false), 240);
+        });
+
+        els.btnHideMap.addEventListener('click', () => setGuessMapOpen(false));
+        els.btnSubmitGuess.addEventListener('click', () => submitGuess(false));
+
+        // Stage Controls
+        els.btnZoomClue.addEventListener('click', useZoomClue);
+
+        els.btnNextRoad.addEventListener('click', () => {
+          if (!state.kvPhotos.length) return;
+          state.kvIndex = (state.kvIndex + 1) % state.kvPhotos.length;
+          renderKartaViewPhoto(state.kvIndex);
+        });
+
+        els.btnRecenter.addEventListener('click', () => {
+          const loc = state.roundLocations[state.roundIndex];
+          if (!loc) return;
+          if (state.activeRoundMode === 'satellite') {
+            satMap.setView([loc.lat, loc.lng], state.currentSatZoom, { animate: true });
+          } else if (state.activeRoundMode === 'kartaview') {
+            state.kvTransform = { x: 0, y: 0, scale: 1 };
+            applyKvTransform();
+          } else if (state.activeRoundMode === 'streetview' && gsvPano) {
+            gsvPano.setPov({ heading: 0, pitch: 0 });
+          }
+        });
+
+        // Result & Summary Buttons
+        els.btnNextRound.addEventListener('click', () => {
+          els.screenResult.classList.add('hidden');
+          if (state.roundIndex + 1 < state.roundsTotal) {
+            loadRound(state.roundIndex + 1);
+          } else {
+            showSummary();
+          }
+        });
+
+        els.btnPlayAgain.addEventListener('click', () => startGame(randomSeed()));
+        els.btnCopyChallenge.addEventListener('click', copyChallengeLink);
+        els.btnSummaryHome.addEventListener('click', () => {
+          clearRoundTimer();
+          state.inRound = false;
+          state.seed = '';
+          els.screenSummary.classList.add('hidden');
+          els.screenStart.classList.remove('hidden');
+          syncStartSelections();
+        });
+
+        // In-Game Quick Menu
+        els.menuModeGrid.querySelectorAll('.region-chip').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            state.mode = btn.dataset.mode;
+            closeAllModals();
+            syncMenuSelections();
+            if (state.inRound) {
+              loadRound(state.roundIndex);
+            } else {
+              syncStartSelections();
+            }
+            showToast(`Mode set to ${getModeLabel(state.mode)}`);
+          });
+        });
+
+        els.btnMenuRestart.addEventListener('click', () => startGame(randomSeed()));
+        els.btnMenuShare.addEventListener('click', copyChallengeLink);
+        els.btnMenuOptions.addEventListener('click', openOptionsModal);
+        els.btnMenuHome.addEventListener('click', () => {
+          clearRoundTimer();
+          state.inRound = false;
+          state.seed = '';
+          setGuessMapOpen(false);
+          closeAllModals();
+          els.screenResult.classList.add('hidden');
+          els.screenSummary.classList.add('hidden');
+          els.screenStart.classList.remove('hidden');
+          syncStartSelections();
+        });
+
+        // Options Modal
+        els.optNmpz.addEventListener('click', () => {
+          const next = !els.optNmpz.classList.contains('on');
+          els.optNmpz.classList.toggle('on', next);
+          els.optNmpz.setAttribute('aria-checked', String(next));
+        });
+
+        els.btnSaveOptions.addEventListener('click', () => {
+          const prevSat = settings.satProvider;
+          const prevStyle = settings.mapStyle;
+          const prevNmpz = settings.nmpz;
+
+          settings.satProvider = els.optSatProvider.value;
+          settings.mapStyle = els.optMapStyle.value;
+          settings.units = els.optUnits.value;
+          settings.timerSec = Number(els.optTimer.value) || 0;
+          settings.nmpz = els.optNmpz.classList.contains('on');
+          settings.gmapsKey = els.optGmapsKey.value.trim();
+
+          storage.set('terrapin_settings_v2', settings);
+
+          if (prevSat !== settings.satProvider) applySatelliteProvider(settings.satProvider);
+          if (prevStyle !== settings.mapStyle) applyBaseMapStyle(settings.mapStyle);
+          if (prevNmpz !== settings.nmpz && state.inRound && state.activeRoundMode === 'satellite') {
+            const loc = state.roundLocations[state.roundIndex];
+            state.cluesLeft = settings.nmpz ? 0 : Math.min(2, state.cluesLeft);
+            configureSatelliteConstraints(loc, state.currentSatZoom);
+            updateClueButton();
+            els.badgeMode.textContent = settings.nmpz ? 'Satellite (NMPZ)' : 'Satellite';
+          }
+
+          closeAllModals();
+          showToast('Options saved');
+        });
+
+        // Modal Close Buttons & Backdrop Click
+        document.querySelectorAll('[data-close]').forEach((btn) => {
+          btn.addEventListener('click', () => $(btn.dataset.close).classList.add('hidden'));
+        });
+
+        [els.modalMenu, els.modalOptions].forEach((backdrop) => {
+          backdrop.addEventListener('click', (e) => {
+            if (e.target === backdrop) backdrop.classList.add('hidden');
+          });
+        });
+
+        // Keyboard Shortcuts (guarded against input focus)
+        window.addEventListener('keydown', (e) => {
+          const tag = (document.activeElement && document.activeElement.tagName) || '';
+          if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tag)) return;
+
+          if (e.key === 'Escape') {
+            closeAllModals();
+            return;
+          }
+          if (!els.modalMenu.classList.contains('hidden') || !els.modalOptions.classList.contains('hidden')) {
+            return;
+          }
+          if (e.key === 'm' || e.key === 'M') {
+            if (state.inRound) setGuessMapOpen(!state.mapOpen);
+          } else if (e.key === 'z' || e.key === 'Z') {
+            useZoomClue();
+          } else if (e.key === 'r' || e.key === 'R') {
+            els.btnRecenter.click();
+          } else if (e.code === 'Space') {
+            if (!els.screenResult.classList.contains('hidden')) {
+              e.preventDefault();
+              els.btnNextRound.click();
+            } else if (state.inRound && state.guessLatLng) {
+              e.preventDefault();
+              submitGuess(false);
+            }
+          }
+        });
+      }
+
+      /* ================= BOOT ================= */
+      function init() {
+        parseUrlHash();
+        initMaps();
+        initKartaViewPanZoom();
+        renderRegionChips();
+        syncStartSelections();
+        bindEvents();
+      }
+
+      init();
+    })();
+  </script>
+</body>
+</html>
