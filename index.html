@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=overlays-content" />
   <title>TerraPin — Global Geography Guesser</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <style>
@@ -22,6 +22,12 @@
       --gold: #e5b84b;
       --danger: #ef4444;
       --hud-h: 56px;
+      --stable-vh: 100svh;
+      --safe-top: env(safe-area-inset-top, 0px);
+      --safe-right: env(safe-area-inset-right, 0px);
+      --safe-bottom: env(safe-area-inset-bottom, 0px);
+      --safe-left: env(safe-area-inset-left, 0px);
+      --hud-total-h: calc(var(--hud-h) + var(--safe-top));
       --radius: 12px;
       --shadow: 0 12px 36px rgba(0, 0, 0, 0.55);
       --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
@@ -36,17 +42,28 @@
 
     html, body {
       width: 100%;
-      height: 100%;
+      min-height: 100vh;
+      min-height: 100svh;
+      height: var(--stable-vh, 100svh);
       background: var(--bg-0);
       color: var(--text-0);
       font-family: var(--font);
       overflow: hidden;
+      overflow-x: hidden;
+      overscroll-behavior-y: none;
       user-select: none;
     }
 
-    button, input, select {
+    button, a, input, select, textarea {
       font-family: inherit;
       color: inherit;
+      touch-action: manipulation;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    input, textarea {
+      user-select: text;
+      -webkit-user-select: text;
     }
 
     button {
@@ -65,7 +82,7 @@
       top: 0;
       left: 0;
       right: 0;
-      height: var(--hud-h);
+      height: var(--hud-total-h);
       z-index: 2000;
       background: rgba(10, 12, 16, 0.92);
       backdrop-filter: blur(12px);
@@ -74,7 +91,7 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 0 12px;
+      padding: var(--safe-top) calc(12px + var(--safe-right)) 0 calc(12px + var(--safe-left));
       gap: 8px;
     }
 
@@ -82,6 +99,11 @@
       display: flex;
       align-items: center;
       gap: 8px;
+      min-width: 0;
+    }
+
+    .hud-btn-icon {
+      display: none;
     }
 
     .brand {
@@ -168,10 +190,10 @@
     /* ================= MAIN STAGE ================= */
     #stage {
       position: fixed;
-      top: var(--hud-h);
+      top: var(--hud-total-h);
       left: 0;
       right: 0;
-      bottom: 0;
+      height: calc(var(--stable-vh, 100svh) - var(--hud-total-h));
       background: var(--bg-0);
       z-index: 1;
     }
@@ -307,8 +329,8 @@
     /* ================= FLOATING STAGE CONTROLS ================= */
     #stage-controls {
       position: absolute;
-      left: 14px;
-      bottom: 16px;
+      left: calc(14px + var(--safe-left));
+      bottom: calc(16px + var(--safe-bottom));
       z-index: 40;
       display: flex;
       flex-direction: column;
@@ -354,7 +376,7 @@
     #mode-badge {
       position: absolute;
       top: 12px;
-      left: 14px;
+      left: calc(14px + var(--safe-left));
       z-index: 40;
       background: rgba(14, 18, 25, 0.85);
       backdrop-filter: blur(8px);
@@ -366,6 +388,10 @@
       display: flex;
       align-items: center;
       gap: 8px;
+      max-width: calc(100vw - 28px - var(--safe-left) - var(--safe-right));
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
       pointer-events: none;
     }
 
@@ -377,12 +403,12 @@
     /* ================= GUESS MAP DRAWER ================= */
     #guess-panel {
       position: fixed;
-      right: 16px;
-      bottom: 16px;
+      right: calc(16px + var(--safe-right));
+      bottom: calc(16px + var(--safe-bottom));
       width: 340px;
       height: 265px;
-      max-height: calc(100vh - 80px);
-      max-width: calc(100vw - 32px);
+      max-height: calc(var(--stable-vh, 100svh) - var(--hud-total-h) - 24px);
+      max-width: calc(100vw - 32px - var(--safe-left) - var(--safe-right));
       z-index: 2500;
       background: var(--bg-1);
       border: 1px solid var(--border-strong);
@@ -507,21 +533,35 @@
     /* ================= OVERLAYS & MODALS (Z-INDEX 3000+) ================= */
     .overlay-screen {
       position: fixed;
-      inset: 0;
-      top: var(--hud-h);
+      top: var(--hud-total-h);
+      left: 0;
+      right: 0;
+      height: calc(var(--stable-vh, 100svh) - var(--hud-total-h));
       z-index: 3000;
       background: rgba(10, 12, 16, 0.94);
       backdrop-filter: blur(14px);
       -webkit-backdrop-filter: blur(14px);
       overflow-y: auto;
+      overflow-x: hidden;
+      -webkit-overflow-scrolling: touch;
+      overscroll-behavior: contain;
       display: flex;
+      flex-direction: column;
       align-items: center;
-      justify-content: center;
-      padding: 18px;
+      justify-content: flex-start;
+      padding: 18px calc(18px + var(--safe-right)) calc(18px + var(--safe-bottom)) calc(18px + var(--safe-left));
+    }
+
+    .overlay-screen > .card,
+    .overlay-screen > .result-layout {
+      margin: auto 0;
+      flex-shrink: 0;
     }
 
     #screen-start {
       top: 0;
+      height: var(--stable-vh, 100svh);
+      padding-top: calc(18px + var(--safe-top));
       z-index: 3200;
       background: radial-gradient(circle at 20% 15%, rgba(16, 185, 129, 0.12), transparent 45%),
                   radial-gradient(circle at 80% 85%, rgba(229, 184, 75, 0.08), transparent 45%),
@@ -785,6 +825,8 @@
       gap: 6px;
       max-height: 210px;
       overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+      overscroll-behavior: contain;
     }
 
     .summary-row {
@@ -797,6 +839,11 @@
       border-radius: 9px;
       font-size: 13px;
       gap: 10px;
+    }
+
+    .summary-row > div:first-child {
+      min-width: 0;
+      word-break: break-word;
     }
 
     .summary-row-right {
@@ -815,21 +862,34 @@
     /* ================= MODAL DIALOGS (MENU & OPTIONS) ================= */
     .modal-backdrop {
       position: fixed;
-      inset: 0;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: var(--stable-vh, 100svh);
       z-index: 3500;
       background: rgba(0, 0, 0, 0.72);
       backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      overflow-y: auto;
+      overflow-x: hidden;
+      -webkit-overflow-scrolling: touch;
+      overscroll-behavior: contain;
       display: flex;
+      flex-direction: column;
       align-items: center;
-      justify-content: center;
-      padding: 16px;
+      justify-content: flex-start;
+      padding: calc(16px + var(--safe-top)) calc(16px + var(--safe-right)) calc(16px + var(--safe-bottom)) calc(16px + var(--safe-left));
     }
 
     .modal-box {
       width: 100%;
       max-width: 480px;
-      max-height: calc(100vh - 32px);
+      margin: auto 0;
+      flex-shrink: 0;
+      max-height: calc(var(--stable-vh, 100svh) - 32px - var(--safe-top) - var(--safe-bottom));
       overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+      overscroll-behavior: contain;
       background: var(--bg-1);
       border: 1px solid var(--border-strong);
       border-radius: 14px;
@@ -1004,7 +1064,7 @@
 
     #toast {
       position: fixed;
-      top: calc(var(--hud-h) + 12px);
+      top: calc(var(--hud-total-h) + 12px);
       left: 50%;
       transform: translateX(-50%) translateY(-10px);
       z-index: 4000;
@@ -1028,12 +1088,54 @@
       transform: translateX(-50%) translateY(0);
     }
 
-    /* ================= MOBILE RESPONSIVE ================= */
+    /* ================= MOBILE RESPONSIVE & KEYBOARD STABILITY ================= */
+    @media (max-width: 768px), (pointer: coarse) {
+      input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+      textarea,
+      select {
+        font-size: 16px !important;
+      }
+
+      .close-btn {
+        width: 40px;
+        height: 40px;
+        font-size: 18px;
+      }
+
+      .ctrl-pill {
+        min-height: 42px;
+      }
+
+      .region-chip {
+        min-height: 38px;
+        padding: 8px 13px;
+      }
+
+      .menu-action-btn {
+        min-height: 46px;
+      }
+    }
+
     @media (max-width: 720px) {
+      #top-hud {
+        padding: var(--safe-top) calc(8px + var(--safe-right)) 0 calc(8px + var(--safe-left));
+        gap: 6px;
+      }
+
+      .hud-left, .hud-center, .hud-right {
+        gap: 5px;
+      }
+
       .brand-text { display: none; }
-      .hud-btn { padding: 0 9px; font-size: 12px; }
-      .hud-stat { min-width: 54px; padding: 2px 7px; }
+      .hud-btn { padding: 0 9px; font-size: 12px; height: 36px; }
+      .hud-stat { min-width: 50px; padding: 2px 6px; }
       .hud-stat-val { font-size: 13px; }
+
+      .kv-compass {
+        top: 50px;
+        left: calc(14px + var(--safe-left));
+        transform: none;
+      }
 
       #guess-panel {
         left: 0;
@@ -1041,8 +1143,8 @@
         bottom: 0;
         width: 100% !important;
         max-width: 100%;
-        height: 66dvh !important;
-        max-height: calc(100dvh - 64px);
+        height: calc(var(--stable-vh, 100svh) * 0.66) !important;
+        max-height: calc(var(--stable-vh, 100svh) - var(--hud-total-h) - 8px);
         border-radius: 16px 16px 0 0;
         border-left: none;
         border-right: none;
@@ -1053,6 +1155,25 @@
         transform: translateY(105%);
       }
 
+      .guess-header {
+        height: 44px;
+        padding: 0 12px;
+      }
+
+      .icon-mini-btn {
+        height: 34px;
+        padding: 0 12px;
+        font-size: 12px;
+      }
+
+      .guess-footer {
+        padding: 10px calc(12px + var(--safe-right)) calc(10px + var(--safe-bottom)) calc(12px + var(--safe-left));
+      }
+
+      #btn-submit-guess {
+        height: 44px;
+      }
+
       .guess-drag-handle {
         display: block;
       }
@@ -1061,8 +1182,16 @@
         display: none;
       }
 
+      .overlay-screen {
+        padding: 12px calc(12px + var(--safe-right)) calc(16px + var(--safe-bottom)) calc(12px + var(--safe-left));
+      }
+
+      #screen-start {
+        padding-top: calc(14px + var(--safe-top));
+      }
+
       #result-map, #summary-map {
-        height: 240px;
+        height: 230px;
       }
 
       .card {
@@ -1071,6 +1200,111 @@
 
       .start-title {
         font-size: 28px;
+      }
+    }
+
+    @media (max-width: 480px) {
+      .brand {
+        display: none;
+      }
+
+      .hud-btn {
+        padding: 0 10px;
+        min-width: 38px;
+        justify-content: center;
+      }
+
+      .hud-btn-label {
+        display: none;
+      }
+
+      .hud-btn-icon {
+        display: inline;
+        font-size: 15px;
+        line-height: 1;
+      }
+
+      .hud-stat {
+        min-width: 46px;
+        padding: 2px 5px;
+      }
+
+      .hud-stat-label {
+        font-size: 8px;
+      }
+
+      .hud-stat-val {
+        font-size: 12px;
+      }
+
+      .pill-grid {
+        grid-template-columns: 1fr;
+      }
+
+      .result-body {
+        padding: 14px 16px;
+      }
+
+      .result-top {
+        flex-direction: column;
+        gap: 6px;
+      }
+
+      .score-pill {
+        text-align: left;
+        display: flex;
+        align-items: baseline;
+        gap: 10px;
+      }
+
+      .loc-name {
+        font-size: 18px;
+      }
+
+      .score-big {
+        font-size: 22px;
+      }
+
+      #result-map, #summary-map {
+        height: 200px;
+      }
+
+      .summary-row {
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+
+      .start-actions {
+        gap: 8px;
+      }
+
+      .start-actions .btn-primary,
+      .start-actions .btn-secondary {
+        flex: 1 1 auto;
+        min-width: 130px;
+      }
+
+      .modal-box {
+        padding: 16px;
+      }
+
+      .setting-row {
+        flex-wrap: wrap;
+        gap: 8px 12px;
+      }
+
+      .setting-row > div {
+        flex: 1 1 180px;
+        min-width: 0;
+      }
+
+      .select-input {
+        width: 100%;
+        min-height: 44px;
+      }
+
+      .text-input {
+        min-height: 44px;
       }
     }
   </style>
@@ -1084,7 +1318,7 @@
         <span class="brand-dot"></span>
         <span class="brand-text">TerraPin</span>
       </div>
-      <button id="btn-menu" class="hud-btn" title="In-Game Menu">☰ Menu</button>
+      <button id="btn-menu" class="hud-btn" title="In-Game Menu" aria-label="In-Game Menu"><span aria-hidden="true">☰</span><span class="hud-btn-label">Menu</span></button>
     </div>
 
     <div class="hud-center">
@@ -1104,7 +1338,7 @@
 
     <div class="hud-right">
       <button id="btn-toggle-map" class="hud-btn active" title="Toggle Guess Map (M)">Map</button>
-      <button id="btn-options" class="hud-btn" title="Options & Settings">Options</button>
+      <button id="btn-options" class="hud-btn" title="Options & Settings" aria-label="Options & Settings"><span class="hud-btn-icon" aria-hidden="true">⚙</span><span class="hud-btn-label">Options</span></button>
     </div>
   </header>
 
@@ -1916,11 +2150,13 @@
         // ResizeObserver prevents gray tiles when panels animate or viewport changes
         if (typeof ResizeObserver !== 'undefined') {
           const roGuess = new ResizeObserver(() => {
+            if (isKeyboardField(document.activeElement)) return;
             if (guessMap) guessMap.invalidateSize(false);
           });
           roGuess.observe($('guess-map-wrap'));
 
           const roSat = new ResizeObserver(() => {
+            if (isKeyboardField(document.activeElement)) return;
             if (satMap) satMap.invalidateSize(false);
           });
           roSat.observe($('sat-viewport'));
@@ -2831,8 +3067,88 @@
         });
       }
 
+      /* ================= MOBILE VIEWPORT & KEYBOARD STABILITY ================= */
+      function isKeyboardField(el) {
+        if (!el) return false;
+        const tag = el.tagName;
+        if (tag === 'TEXTAREA' || tag === 'SELECT') return true;
+        if (tag === 'INPUT') {
+          const type = (el.type || 'text').toLowerCase();
+          return !['checkbox', 'radio', 'range', 'button', 'submit', 'reset'].includes(type);
+        }
+        return Boolean(el.isContentEditable);
+      }
+
+      function initViewportStability() {
+        const root = document.documentElement;
+        let lastWidth = window.innerWidth;
+        let savedScrollY = 0;
+
+        const isTouchLike = () =>
+          (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) ||
+          window.innerWidth <= 768;
+
+        const setStableVh = () => {
+          root.style.setProperty('--stable-vh', `${window.innerHeight}px`);
+        };
+
+        const refreshViewportLayout = () => {
+          setStableVh();
+          if (state.activeRoundMode === 'kartaview' && els.kvImg && els.kvImg.complete) {
+            fitKartaViewImage();
+          }
+          [satMap, guessMap, resultMap, summaryMap].forEach((m) => {
+            if (m) m.invalidateSize(false);
+          });
+        };
+
+        setStableVh();
+
+        window.addEventListener('resize', () => {
+          const widthChanged = Math.abs(window.innerWidth - lastWidth) > 2;
+          if (isKeyboardField(document.activeElement) && !widthChanged) {
+            return;
+          }
+          if (widthChanged) {
+            lastWidth = window.innerWidth;
+            refreshViewportLayout();
+          } else if (!isTouchLike()) {
+            setStableVh();
+          }
+        }, { passive: true });
+
+        window.addEventListener('orientationchange', () => {
+          setTimeout(() => {
+            lastWidth = window.innerWidth;
+            refreshViewportLayout();
+          }, 150);
+        }, { passive: true });
+
+        document.addEventListener('focusin', (e) => {
+          if (!isKeyboardField(e.target)) return;
+          savedScrollY = window.scrollY || window.pageYOffset || 0;
+          requestAnimationFrame(() => {
+            if ((window.scrollY || 0) !== savedScrollY) {
+              window.scrollTo(0, savedScrollY);
+            }
+          });
+        }, true);
+
+        document.addEventListener('focusout', (e) => {
+          if (!isKeyboardField(e.target)) return;
+          setTimeout(() => {
+            if (!isKeyboardField(document.activeElement)) {
+              if ((window.scrollY || 0) !== savedScrollY) {
+                window.scrollTo({ top: savedScrollY, left: 0, behavior: 'auto' });
+              }
+            }
+          }, 120);
+        }, true);
+      }
+
       /* ================= BOOT ================= */
       function init() {
+        initViewportStability();
         parseUrlHash();
         initMaps();
         initKartaViewPanZoom();
