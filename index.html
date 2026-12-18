@@ -1813,20 +1813,37 @@
       };
 
       /* ================= DEFAULT SETTINGS & MIGRATION ================= */
+      const VALID_SAT_PROVIDERS = ['google', 'esri'];
       const VALID_MAP_STYLES = ['esri', 'dark', 'google_road', 'osm'];
+      const VALID_UNITS = ['km', 'mi'];
 
-      const settings = Object.assign({
-        satProvider: 'google',
-        mapStyle: 'esri',
-        units: 'km',
-        timerSec: 0,
-        nmpz: false,
-        gmapsKey: ''
-      }, storage.get('terrapin_settings_v2', {}));
+      const rawSettings = storage.get('terrapin_settings_v2', null);
+      const savedSettings = rawSettings && typeof rawSettings === 'object' && !Array.isArray(rawSettings) ? rawSettings : {};
+      const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
+      const rawMapStyle = hasOwn(savedSettings, 'mapStyle') ? savedSettings.mapStyle : undefined;
+      const rawTimerSec = hasOwn(savedSettings, 'timerSec') ? Number(savedSettings.timerSec) : 0;
+
+      const settings = {
+        satProvider: hasOwn(savedSettings, 'satProvider') && VALID_SAT_PROVIDERS.includes(savedSettings.satProvider)
+          ? savedSettings.satProvider
+          : 'google',
+        mapStyle: VALID_MAP_STYLES.includes(rawMapStyle) ? rawMapStyle : 'esri',
+        units: hasOwn(savedSettings, 'units') && VALID_UNITS.includes(savedSettings.units)
+          ? savedSettings.units
+          : 'km',
+        timerSec: Number.isFinite(rawTimerSec) && rawTimerSec >= 0 && rawTimerSec <= 600
+          ? Math.floor(rawTimerSec)
+          : 0,
+        nmpz: hasOwn(savedSettings, 'nmpz') && typeof savedSettings.nmpz === 'boolean'
+          ? savedSettings.nmpz
+          : false,
+        gmapsKey: hasOwn(savedSettings, 'gmapsKey') && typeof savedSettings.gmapsKey === 'string'
+          ? savedSettings.gmapsKey.trim().slice(0, 128)
+          : ''
+      };
 
       // Migrate any previously saved Carto styles away from Carto automatically
-      if (!VALID_MAP_STYLES.includes(settings.mapStyle)) {
-        settings.mapStyle = 'esri';
+      if (rawMapStyle !== undefined && !VALID_MAP_STYLES.includes(rawMapStyle)) {
         storage.set('terrapin_settings_v2', settings);
       }
 
@@ -1972,14 +1989,17 @@
           .replace(/&/g, '&amp;')
           .replace(/</g, '&lt;')
           .replace(/>/g, '&gt;')
-          .replace(/"/g, '&quot;');
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
       }
 
       function randomSeed() {
         const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+        const buf = new Uint8Array(5);
+        window.crypto.getRandomValues(buf);
         let out = 'TP';
         for (let i = 0; i < 5; i++) {
-          out += chars[Math.floor(Math.random() * chars.length)];
+          out += chars[buf[i] & 31];
         }
         return out;
       }
@@ -2394,7 +2414,14 @@
           const valid = list
             .map((p) => {
               const imgUrl = p.fileurlProc || p.fileurlLth || p.fileurl;
-              return imgUrl ? { url: imgUrl, heading: p.heading } : null;
+              if (typeof imgUrl !== 'string' || !imgUrl) return null;
+              try {
+                const parsed = new URL(imgUrl);
+                if (parsed.protocol !== 'https:') return null;
+                return { url: parsed.href, heading: p.heading };
+              } catch {
+                return null;
+              }
             })
             .filter(Boolean);
 
